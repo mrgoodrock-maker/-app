@@ -1,0 +1,126 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidSurvey(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        isValidOptionalString(data, 'location', 120) &&
+        data.surveyDate is string && data.surveyDate.size() >= 1 && data.surveyDate.size() <= 20 &&
+        isValidOptionalString(data, 'weather', 40) &&
+        data.primaryHabitat is string && data.primaryHabitat.size() >= 1 && data.primaryHabitat.size() <= 40 &&
+        isValidOptionalString(data, 'notes', 1000) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidObservation(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidId(data.surveyId) &&
+        data.surveyTitle is string && data.surveyTitle.size() >= 1 && data.surveyTitle.size() <= 80 &&
+        data.speciesName is string && data.speciesName.size() >= 1 && data.speciesName.size() <= 80 &&
+        isValidOptionalString(data, 'scientificName', 100) &&
+        data.taxonGroup is string && data.taxonGroup.size() >= 1 && data.taxonGroup.size() <= 30 &&
+        data.totalCount is int && data.totalCount >= 1 && data.totalCount <= 100000 &&
+        data.primaryBehavior is string && data.primaryBehavior.size() >= 1 && data.primaryBehavior.size() <= 40 &&
+        (!('behaviorCounts' in data) || data.behaviorCounts == null || (data.behaviorCounts is map && data.behaviorCounts.size() <= 20)) &&
+        data.habitat is string && data.habitat.size() >= 1 && data.habitat.size() <= 40 &&
+        isValidOptionalString(data, 'microHabitat', 80) &&
+        data.observedAtText is string && data.observedAtText.size() >= 1 && data.observedAtText.size() <= 30 &&
+        isValidOptionalString(data, 'weather', 40) &&
+        isValidOptionalString(data, 'latitude', 30) &&
+        isValidOptionalString(data, 'longitude', 30) &&
+        isValidOptionalString(data, 'elevationMeters', 20) &&
+        isValidOptionalString(data, 'notes', 1000) &&
+        isValidOptionalString(data, 'photoLocalPath', 500) &&
+        isValidOptionalString(data, 'photoFileName', 120) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/surveys/{surveyId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(surveyId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(surveyId) &&
+        incoming().keys().hasAll(['userId', 'title', 'surveyDate', 'primaryHabitat', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'title', 'location', 'surveyDate', 'weather', 'primaryHabitat', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidSurvey(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(surveyId) &&
+        isValidSurvey(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'location', 'surveyDate', 'weather', 'primaryHabitat', 'notes', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(surveyId);
+    }
+
+    match /users/{userId}/observations/{observationId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(observationId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(observationId) &&
+        incoming().keys().hasAll([
+          'userId', 'surveyId', 'surveyTitle', 'speciesName', 'taxonGroup',
+          'totalCount', 'primaryBehavior', 'habitat', 'observedAtText', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'surveyId', 'surveyTitle', 'speciesName', 'scientificName',
+          'taxonGroup', 'totalCount', 'primaryBehavior', 'behaviorCounts', 'habitat',
+          'microHabitat', 'observedAtText', 'weather', 'latitude', 'longitude',
+          'elevationMeters', 'notes', 'photoLocalPath', 'photoFileName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidObservation(incoming(), userId) &&
+        exists(/databases/$(database)/documents/users/$(userId)/surveys/$(incoming().surveyId));
+
+      allow update: if isOwner(userId) &&
+        isValidId(observationId) &&
+        isValidObservation(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'surveyId', 'surveyTitle', 'speciesName', 'scientificName', 'taxonGroup',
+          'totalCount', 'primaryBehavior', 'behaviorCounts', 'habitat', 'microHabitat',
+          'observedAtText', 'weather', 'latitude', 'longitude', 'elevationMeters',
+          'notes', 'photoLocalPath', 'photoFileName', 'updatedAt'
+        ]) &&
+        exists(/databases/$(database)/documents/users/$(userId)/surveys/$(incoming().surveyId));
+
+      allow delete: if isOwner(userId) && isValidId(observationId);
+    }
+  }
+}

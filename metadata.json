@@ -1,0 +1,6 @@
+{
+  "name": "生態誌",
+  "description": "簡易生態調查記錄工具，支援記錄物種與數量、個體行為與棲地統計、照片附件與多工作表 Excel 匯出分析。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

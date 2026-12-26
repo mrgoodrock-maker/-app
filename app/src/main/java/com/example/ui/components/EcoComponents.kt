@@ -1,0 +1,541 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Terrain
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.CountStat
+import com.example.data.EcoCatalog
+import com.example.data.SurveyProject
+import com.example.ui.theme.ChartCreek
+import com.example.ui.theme.ChartForest
+import com.example.ui.theme.ChartMossLight
+import com.example.ui.theme.ChartOchre
+import com.example.ui.theme.ChartPlum
+import com.example.ui.theme.ChartSage
+import com.example.ui.theme.ChartSlate
+import com.example.ui.theme.ChartTerracotta
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+val EcoChartPalette = listOf(
+    ChartForest,
+    ChartTerracotta,
+    ChartCreek,
+    ChartOchre,
+    ChartSage,
+    ChartPlum,
+    ChartMossLight,
+    ChartSlate,
+)
+
+@Composable
+fun SectionHeader(
+    title: String,
+    subtitle: String? = null,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+fun KpiTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 1.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineMedium,
+                color = accentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun FieldBadge(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+fun EcoEmptyState(
+    title: String,
+    subtitle: String,
+    buttonLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val previewPainter = if (LocalInspectionMode.current) {
+        painterResource(R.drawable.img_empty_state)
+    } else null
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AsyncImage(
+                model = R.drawable.img_empty_state,
+                contentDescription = "生態觀察手繪筆記本插圖",
+                placeholder = previewPainter,
+                error = previewPainter,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth(0.75f)
+                    .aspectRatio(4f / 3f)
+                    .clip(RoundedCornerShape(18.dp)),
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (buttonLabel != null && onAction != null) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(
+                    onClick = onAction,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("empty_state_action_button"),
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(buttonLabel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BehaviorDonutChart(
+    stats: List<CountStat>,
+    totalLabel: String,
+    totalValue: String,
+    modifier: Modifier = Modifier,
+) {
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val colors = EcoChartPalette
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(144.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.size(144.dp)) {
+                val strokeWidth = 22.dp.toPx()
+                val diameter = size.minDimension - strokeWidth
+                val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+                val arcSize = Size(diameter, diameter)
+
+                drawArc(
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeWidth),
+                )
+
+                var startAngle = -90f
+                stats.take(7).forEachIndexed { idx, stat ->
+                    val sweep = (stat.ratio * 360f).coerceAtLeast(1.5f)
+                    drawArc(
+                        color = colors[idx % colors.size],
+                        startAngle = startAngle,
+                        sweepAngle = (sweep - 1.5f).coerceAtLeast(1f),
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Butt),
+                    )
+                    startAngle += sweep
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = totalValue,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = totalLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            stats.take(6).forEachIndexed { idx, stat ->
+                val pct = (stat.ratio * 100f).toInt()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .background(colors[idx % colors.size], CircleShape)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stat.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = "${stat.count} ($pct%)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HorizontalBarRow(
+    label: String,
+    countText: String,
+    ratio: Float,
+    color: Color,
+    subtitle: String? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+            )
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Text(
+                text = countText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(9.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(trackColor),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(ratio.coerceIn(0.03f, 1f))
+                    .height(9.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(color),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SurveyFormDialog(
+    initialSurvey: SurveyProject? = null,
+    isSaving: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (title: String, location: String, surveyDate: String, weather: String, primaryHabitat: String, notes: String) -> Unit,
+) {
+    val defaultDate = remember {
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    }
+    var title by remember(initialSurvey) { mutableStateOf(initialSurvey?.title.orEmpty()) }
+    var location by remember(initialSurvey) { mutableStateOf(initialSurvey?.location.orEmpty()) }
+    var surveyDate by remember(initialSurvey) { mutableStateOf(initialSurvey?.surveyDate?.ifBlank { defaultDate } ?: defaultDate) }
+    var weather by remember(initialSurvey) { mutableStateOf(initialSurvey?.weather?.ifBlank { "晴" } ?: "晴") }
+    var primaryHabitat by remember(initialSurvey) { mutableStateOf(initialSurvey?.primaryHabitat?.ifBlank { EcoCatalog.habitats.first() } ?: EcoCatalog.habitats.first()) }
+    var notes by remember(initialSurvey) { mutableStateOf(initialSurvey?.notes.orEmpty()) }
+    var showError by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (initialSurvey == null) "新增調查專案" else "編輯調查專案",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = {
+                        title = it.take(80)
+                        if (it.isNotBlank()) showError = false
+                    },
+                    label = { Text("調查名稱 *") },
+                    placeholder = { Text("例如：大安森林公園春季鳥調") },
+                    singleLine = true,
+                    isError = showError && title.isBlank(),
+                    supportingText = if (showError && title.isBlank()) {
+                        { Text("請輸入調查名稱") }
+                    } else null,
+                    leadingIcon = { Icon(Icons.Outlined.Terrain, contentDescription = null) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("survey_title_input"),
+                )
+                OutlinedTextField(
+                    value = location,
+                    onValueChange = { location = it.take(120) },
+                    label = { Text("樣區 / 地點") },
+                    placeholder = { Text("例如：北側生態池步道 0K–1.2K") },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Outlined.Place, contentDescription = null) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = surveyDate,
+                    onValueChange = { surveyDate = it.take(20) },
+                    label = { Text("調查日期 *") },
+                    placeholder = { Text("YYYY-MM-DD") },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Outlined.CalendarToday, contentDescription = null) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("主要棲地環境", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    EcoCatalog.habitats.forEach { hab ->
+                        FilterChip(
+                            selected = primaryHabitat == hab,
+                            onClick = { primaryHabitat = hab },
+                            label = { Text(hab, style = MaterialTheme.typography.bodySmall) },
+                        )
+                    }
+                }
+                Text("天氣狀況", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    EcoCatalog.weathers.forEach { w ->
+                        FilterChip(
+                            selected = weather == w,
+                            onClick = { weather = w },
+                            label = { Text(w, style = MaterialTheme.typography.bodySmall) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it.take(1000) },
+                    label = { Text("備註（調查人、路線說明等）") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSaving) {
+                Text("取消")
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (title.trim().isEmpty()) {
+                        showError = true
+                    } else {
+                        onConfirm(
+                            title.trim(),
+                            location.trim(),
+                            surveyDate.trim().ifBlank { defaultDate },
+                            weather,
+                            primaryHabitat,
+                            notes.trim(),
+                        )
+                    }
+                },
+                enabled = !isSaving,
+                modifier = Modifier.testTag("survey_save_button"),
+            ) {
+                Text(if (isSaving) "儲存中…" else "儲存")
+            }
+        },
+    )
+}
