@@ -15,7 +15,7 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Pure Kotlin OOXML (.xlsx) workbook generator with zero heavy external dependencies.
- * Produces 5 worksheets compatible with Microsoft Excel, Google Sheets, and Apple Numbers.
+ * Supports customizable sheets, selected diversity indices, rarefaction curve table, and raw columns.
  */
 object ExcelExporter {
 
@@ -47,135 +47,220 @@ object ExcelExporter {
         scopeTitle: String,
         surveys: List<SurveyProject>,
         observations: List<Observation>,
+        config: ExcelExportConfig = ExcelExportConfig(),
     ) {
         val summary = EcoAnalytics.analyze(observations)
         val exportedAt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
         val surveyMap = surveys.associateBy { it.id }
 
-        // Sheet 1: 調查總表
-        val summaryRows = mutableListOf<List<CellValue>>(
-            listOf(CellValue.Text("生態調查統計摘要報告", 1), CellValue.Text(scopeTitle, 1)),
-            listOf(CellValue.Text("匯出時間", 2), CellValue.Text(exportedAt)),
-            listOf(CellValue.Text("包含調查專案數", 2), CellValue.Num(surveys.size.toDouble())),
-            listOf(CellValue.Text("觀察記錄筆數", 2), CellValue.Num(summary.totalRecords.toDouble())),
-            listOf(CellValue.Text("物種豐富度 (S)", 2), CellValue.Num(summary.speciesRichness.toDouble())),
-            listOf(CellValue.Text("總個體數 (N)", 2), CellValue.Num(summary.totalIndividuals.toDouble())),
-            listOf(CellValue.Text("香農多樣性指數 (H')", 2), CellValue.Num(round4(summary.shannonIndex), 3)),
-            listOf(CellValue.Text("辛普森多樣性指數 (1-D)", 2), CellValue.Num(round4(summary.simpsonDiversity), 3)),
-            listOf(CellValue.Text("均勻度指數 (J')", 2), CellValue.Num(round4(summary.evennessIndex), 3)),
-            listOf(CellValue.Text("含照片記錄筆數", 2), CellValue.Num(summary.photoCount.toDouble())),
-            emptyList(),
-            listOf(
-                CellValue.Text("物種名稱", 1),
-                CellValue.Text("個體總數", 1),
-                CellValue.Text("相對豐度 (%)", 1),
-                CellValue.Text("記錄筆數", 1),
-            ),
-        )
-        summary.topSpecies.forEach { stat ->
+        val activeSheets = config.selectedSheets.ifEmpty { setOf(ExcelSheetOption.SUMMARY) }
+        val activeMetrics = config.selectedMetrics.ifEmpty { DiversityMetric.defaultSelection }
+        val activeColumns = config.selectedColumns.ifEmpty {
+            setOf(ExcelColumnOption.SPECIES_NAME, ExcelColumnOption.TOTAL_COUNT)
+        }
+
+        val sheets = mutableListOf<SheetData>()
+
+        // Sheet 1: 調查總表與多樣性指數
+        if (ExcelSheetOption.SUMMARY in activeSheets) {
+            val summaryRows = mutableListOf<List<CellValue>>(
+                listOf(CellValue.Text("生態調查統計摘要報告", 1), CellValue.Text(scopeTitle, 1)),
+                listOf(CellValue.Text("匯出時間", 2), CellValue.Text(exportedAt)),
+                listOf(CellValue.Text("包含調查專案數", 2), CellValue.Num(surveys.size.toDouble())),
+                listOf(CellValue.Text("觀察記錄筆數", 2), CellValue.Num(summary.totalRecords.toDouble())),
+                listOf(CellValue.Text("含照片記錄筆數", 2), CellValue.Num(summary.photoCount.toDouble())),
+            )
+            if (DiversityMetric.RICHNESS in activeMetrics) {
+                summaryRows.add(listOf(CellValue.Text("物種豐富度 (S)", 2), CellValue.Num(summary.speciesRichness.toDouble())))
+                summaryRows.add(listOf(CellValue.Text("總個體數 (N)", 2), CellValue.Num(summary.totalIndividuals.toDouble())))
+            }
+            if (DiversityMetric.SHANNON in activeMetrics) {
+                summaryRows.add(listOf(CellValue.Text("香農多樣性指數 (H')", 2), CellValue.Num(round4(summary.shannonIndex), 3)))
+            }
+            if (DiversityMetric.SIMPSON in activeMetrics) {
+                summaryRows.add(listOf(CellValue.Text("辛普森多樣性指數 (1-D)", 2), CellValue.Num(round4(summary.simpsonDiversity), 3)))
+            }
+            if (DiversityMetric.SIMPSON_DOMINANCE in activeMetrics) {
+                summaryRows.add(listOf(CellValue.Text("辛普森優勢度 (D)", 2), CellValue.Num(round4(summary.simpsonDominance), 3)))
+            }
+            if (DiversityMetric.EVENNESS in activeMetrics) {
+                summaryRows.add(listOf(CellValue.Text("均勻度指數 (J')", 2), CellValue.Num(round4(summary.evennessIndex), 3)))
+            }
+            if (DiversityMetric.MARGALEF in activeMetrics) {
+                summaryRows.add(listOf(CellValue.Text("瑪格利夫豐富度 (D_Mg)", 2), CellValue.Num(round4(summary.margalefIndex), 3)))
+            }
+            if (DiversityMetric.BERGER_PARKER in activeMetrics) {
+                summaryRows.add(listOf(CellValue.Text("伯格-帕克優勢度 (d)", 2), CellValue.Num(round4(summary.bergerParkerIndex), 3)))
+            }
+            summaryRows.add(emptyList())
             summaryRows.add(
                 listOf(
-                    CellValue.Text(stat.label),
-                    CellValue.Num(stat.count.toDouble()),
-                    CellValue.Num(round2(stat.ratio * 100.0), 3),
-                    CellValue.Num(stat.secondaryCount.toDouble()),
+                    CellValue.Text("物種名稱", 1),
+                    CellValue.Text("個體總數", 1),
+                    CellValue.Text("相對豐度 (%)", 1),
+                    CellValue.Text("記錄筆數", 1),
                 )
             )
+            summary.topSpecies.forEach { stat ->
+                summaryRows.add(
+                    listOf(
+                        CellValue.Text(stat.label),
+                        CellValue.Num(stat.count.toDouble()),
+                        CellValue.Num(round2(stat.ratio * 100.0), 3),
+                        CellValue.Num(stat.secondaryCount.toDouble()),
+                    )
+                )
+            }
+            sheets.add(SheetData("調查總表", listOf(28.0, 18.0, 16.0, 14.0), summaryRows))
         }
 
-        // Sheet 2: 原始記錄
-        val rawHeaders = listOf(
-            "調查專案", "地點", "觀察時間", "分類", "物種名稱", "學名", "總數量",
-            "主要行為", "行為個體明細", "棲地環境", "微棲地", "天氣",
-            "緯度", "經度", "海拔(m)", "照片檔名", "備註",
-        )
-        val rawRows = mutableListOf<List<CellValue>>(rawHeaders.map { CellValue.Text(it, 1) })
-        observations.forEach { obs ->
-            val location = surveyMap[obs.surveyId]?.location.orEmpty()
-            val behDetail = obs.resolvedBehaviorCounts().entries.joinToString("；") { "${it.key}:${it.value}" }
-            rawRows.add(
+        // Sheet 2: 物種稀釋曲線數據
+        if (ExcelSheetOption.RAREFACTION in activeSheets) {
+            val rareRows = mutableListOf<List<CellValue>>(
                 listOf(
-                    CellValue.Text(obs.surveyTitle),
-                    CellValue.Text(location),
-                    CellValue.Text(obs.observedAtText),
-                    CellValue.Text(obs.taxonGroup),
-                    CellValue.Text(obs.speciesName),
-                    CellValue.Text(obs.scientificName),
-                    CellValue.Num(obs.totalCount.toDouble()),
-                    CellValue.Text(obs.primaryBehavior),
-                    CellValue.Text(behDetail),
-                    CellValue.Text(obs.habitat),
-                    CellValue.Text(obs.microHabitat),
-                    CellValue.Text(obs.weather),
-                    CellValue.Text(obs.latitude),
-                    CellValue.Text(obs.longitude),
-                    CellValue.Text(obs.elevationMeters),
-                    CellValue.Text(obs.photoFileName),
-                    CellValue.Text(obs.notes),
+                    CellValue.Text("抽樣個體數 (n)", 1),
+                    CellValue.Text("預期物種數 E[Sₙ]", 1),
+                    CellValue.Text("佔總豐富度比例 (%)", 1),
                 )
             )
+            val maxS = summary.speciesRichness.coerceAtLeast(1).toDouble()
+            summary.rarefactionCurve.forEach { pt ->
+                rareRows.add(
+                    listOf(
+                        CellValue.Num(pt.sampleIndividuals.toDouble()),
+                        CellValue.Num(round4(pt.expectedSpecies), 3),
+                        CellValue.Num(round2((pt.expectedSpecies / maxS) * 100.0), 3),
+                    )
+                )
+            }
+            sheets.add(SheetData("物種稀釋曲線", listOf(18.0, 20.0, 20.0), rareRows))
         }
 
-        // Sheet 3: 物種行為統計
-        val behCols = summary.behaviorKeys
-        val behRows = buildMatrixRows(summary.topSpecies, behCols, summary.speciesByBehavior)
-
-        // Sheet 4: 物種棲地統計
-        val habCols = summary.habitatKeys
-        val habRows = buildMatrixRows(summary.topSpecies, habCols, summary.speciesByHabitat)
-
-        // Sheet 5: 行為與棲地總計
-        val breakdownRows = mutableListOf<List<CellValue>>(
-            listOf(CellValue.Text("行為類別", 1), CellValue.Text("個體數", 1), CellValue.Text("佔比 (%)", 1))
-        )
-        summary.behaviorStats.forEach { s ->
-            breakdownRows.add(listOf(CellValue.Text(s.label), CellValue.Num(s.count.toDouble()), CellValue.Num(round2(s.ratio * 100.0), 3)))
+        // Sheet 3: 原始記錄 (custom columns)
+        if (ExcelSheetOption.RAW_RECORDS in activeSheets) {
+            val orderedCols = ExcelColumnOption.entries.filter { it in activeColumns }
+            val headers = mutableListOf<CellValue>()
+            val colWidths = mutableListOf<Double>()
+            orderedCols.forEach { col ->
+                if (col == ExcelColumnOption.COORDINATES) {
+                    headers.add(CellValue.Text("緯度", 1))
+                    headers.add(CellValue.Text("經度", 1))
+                    colWidths.add(12.0)
+                    colWidths.add(12.0)
+                } else {
+                    headers.add(CellValue.Text(col.label, 1))
+                    colWidths.add(columnWidth(col))
+                }
+            }
+            val rawRows = mutableListOf<List<CellValue>>(headers)
+            observations.forEach { obs ->
+                val location = surveyMap[obs.surveyId]?.location.orEmpty()
+                val behDetail = obs.resolvedBehaviorCounts().entries.joinToString("；") { "${it.key}:${it.value}" }
+                val row = mutableListOf<CellValue>()
+                orderedCols.forEach { col ->
+                    when (col) {
+                        ExcelColumnOption.SURVEY_TITLE -> row.add(CellValue.Text(obs.surveyTitle))
+                        ExcelColumnOption.LOCATION -> row.add(CellValue.Text(location))
+                        ExcelColumnOption.OBSERVED_AT -> row.add(CellValue.Text(obs.observedAtText))
+                        ExcelColumnOption.TAXON -> row.add(CellValue.Text(obs.taxonGroup))
+                        ExcelColumnOption.SPECIES_NAME -> row.add(CellValue.Text(obs.speciesName))
+                        ExcelColumnOption.SCIENTIFIC_NAME -> row.add(CellValue.Text(obs.scientificName))
+                        ExcelColumnOption.TOTAL_COUNT -> row.add(CellValue.Num(obs.totalCount.toDouble()))
+                        ExcelColumnOption.PRIMARY_BEHAVIOR -> row.add(CellValue.Text(obs.primaryBehavior))
+                        ExcelColumnOption.BEHAVIOR_DETAIL -> row.add(CellValue.Text(behDetail))
+                        ExcelColumnOption.HABITAT -> row.add(CellValue.Text(obs.habitat))
+                        ExcelColumnOption.MICRO_HABITAT -> row.add(CellValue.Text(obs.microHabitat))
+                        ExcelColumnOption.WEATHER -> row.add(CellValue.Text(obs.weather))
+                        ExcelColumnOption.COORDINATES -> {
+                            row.add(CellValue.Text(obs.latitude))
+                            row.add(CellValue.Text(obs.longitude))
+                        }
+                        ExcelColumnOption.ELEVATION -> row.add(CellValue.Text(obs.elevationMeters))
+                        ExcelColumnOption.PHOTO_FILE -> row.add(CellValue.Text(obs.photoFileName))
+                        ExcelColumnOption.NOTES -> row.add(CellValue.Text(obs.notes))
+                    }
+                }
+                rawRows.add(row)
+            }
+            sheets.add(SheetData("原始記錄", colWidths, rawRows))
         }
-        breakdownRows.add(emptyList())
-        breakdownRows.add(
-            listOf(
-                CellValue.Text("棲地環境", 1), CellValue.Text("個體數", 1),
-                CellValue.Text("佔比 (%)", 1), CellValue.Text("出現物種數", 1),
+
+        // Sheet 4: 物種行為統計
+        if (ExcelSheetOption.SPECIES_BEHAVIOR in activeSheets) {
+            val behCols = summary.behaviorKeys
+            val behRows = buildMatrixRows(summary.topSpecies, behCols, summary.speciesByBehavior)
+            sheets.add(SheetData("物種行為統計", listOf(18.0) + List(behCols.size + 1) { 12.0 }, behRows))
+        }
+
+        // Sheet 5: 物種棲地統計
+        if (ExcelSheetOption.SPECIES_HABITAT in activeSheets) {
+            val habCols = summary.habitatKeys
+            val habRows = buildMatrixRows(summary.topSpecies, habCols, summary.speciesByHabitat)
+            sheets.add(SheetData("物種棲地統計", listOf(18.0) + List(habCols.size + 1) { 14.0 }, habRows))
+        }
+
+        // Sheet 6: 行為與棲地總計
+        if (ExcelSheetOption.BREAKDOWN in activeSheets) {
+            val breakdownRows = mutableListOf<List<CellValue>>(
+                listOf(CellValue.Text("行為類別", 1), CellValue.Text("個體數", 1), CellValue.Text("佔比 (%)", 1))
             )
-        )
-        summary.habitatStats.forEach { s ->
+            summary.behaviorStats.forEach { s ->
+                breakdownRows.add(listOf(CellValue.Text(s.label), CellValue.Num(s.count.toDouble()), CellValue.Num(round2(s.ratio * 100.0), 3)))
+            }
+            breakdownRows.add(emptyList())
             breakdownRows.add(
                 listOf(
-                    CellValue.Text(s.label), CellValue.Num(s.count.toDouble()),
-                    CellValue.Num(round2(s.ratio * 100.0), 3), CellValue.Num(s.secondaryCount.toDouble()),
+                    CellValue.Text("棲地環境", 1), CellValue.Text("個體數", 1),
+                    CellValue.Text("佔比 (%)", 1), CellValue.Text("出現物種數", 1),
                 )
             )
-        }
-        breakdownRows.add(emptyList())
-        breakdownRows.add(
-            listOf(
-                CellValue.Text("分類群", 1), CellValue.Text("個體數", 1),
-                CellValue.Text("佔比 (%)", 1), CellValue.Text("出現物種數", 1),
-            )
-        )
-        summary.taxonStats.forEach { s ->
+            summary.habitatStats.forEach { s ->
+                breakdownRows.add(
+                    listOf(
+                        CellValue.Text(s.label), CellValue.Num(s.count.toDouble()),
+                        CellValue.Num(round2(s.ratio * 100.0), 3), CellValue.Num(s.secondaryCount.toDouble()),
+                    )
+                )
+            }
+            breakdownRows.add(emptyList())
             breakdownRows.add(
                 listOf(
-                    CellValue.Text(s.label), CellValue.Num(s.count.toDouble()),
-                    CellValue.Num(round2(s.ratio * 100.0), 3), CellValue.Num(s.secondaryCount.toDouble()),
+                    CellValue.Text("分類群", 1), CellValue.Text("個體數", 1),
+                    CellValue.Text("佔比 (%)", 1), CellValue.Text("出現物種數", 1),
                 )
             )
+            summary.taxonStats.forEach { s ->
+                breakdownRows.add(
+                    listOf(
+                        CellValue.Text(s.label), CellValue.Num(s.count.toDouble()),
+                        CellValue.Num(round2(s.ratio * 100.0), 3), CellValue.Num(s.secondaryCount.toDouble()),
+                    )
+                )
+            }
+            sheets.add(SheetData("行為與棲地總計", listOf(20.0, 12.0, 14.0, 14.0), breakdownRows))
         }
-
-        val sheets = listOf(
-            SheetData("調查總表", listOf(28.0, 18.0, 16.0, 14.0), summaryRows),
-            SheetData(
-                "原始記錄",
-                listOf(22.0, 18.0, 18.0, 12.0, 16.0, 22.0, 10.0, 14.0, 24.0, 14.0, 14.0, 10.0, 12.0, 12.0, 10.0, 22.0, 28.0),
-                rawRows,
-            ),
-            SheetData("物種行為統計", listOf(18.0) + List(behCols.size + 1) { 12.0 }, behRows),
-            SheetData("物種棲地統計", listOf(18.0) + List(habCols.size + 1) { 14.0 }, habRows),
-            SheetData("行為與棲地總計", listOf(20.0, 12.0, 14.0, 14.0), breakdownRows),
-        )
 
         outputStream.write(buildXlsxBytes(sheets))
         outputStream.flush()
+    }
+
+    private fun columnWidth(col: ExcelColumnOption): Double = when (col) {
+        ExcelColumnOption.SURVEY_TITLE -> 22.0
+        ExcelColumnOption.LOCATION -> 18.0
+        ExcelColumnOption.OBSERVED_AT -> 18.0
+        ExcelColumnOption.TAXON -> 12.0
+        ExcelColumnOption.SPECIES_NAME -> 16.0
+        ExcelColumnOption.SCIENTIFIC_NAME -> 22.0
+        ExcelColumnOption.TOTAL_COUNT -> 10.0
+        ExcelColumnOption.PRIMARY_BEHAVIOR -> 14.0
+        ExcelColumnOption.BEHAVIOR_DETAIL -> 24.0
+        ExcelColumnOption.HABITAT -> 14.0
+        ExcelColumnOption.MICRO_HABITAT -> 14.0
+        ExcelColumnOption.WEATHER -> 10.0
+        ExcelColumnOption.COORDINATES -> 20.0
+        ExcelColumnOption.ELEVATION -> 10.0
+        ExcelColumnOption.PHOTO_FILE -> 22.0
+        ExcelColumnOption.NOTES -> 28.0
     }
 
     private fun buildMatrixRows(
@@ -207,21 +292,50 @@ object ExcelExporter {
         outputStream: OutputStream,
         surveys: List<SurveyProject>,
         observations: List<Observation>,
+        selectedColumns: Set<ExcelColumnOption> = ExcelColumnOption.entries.toSet(),
     ) {
+        val orderedCols = ExcelColumnOption.entries.filter { it in selectedColumns }
+            .ifEmpty { listOf(ExcelColumnOption.SPECIES_NAME, ExcelColumnOption.TOTAL_COUNT) }
         val surveyMap = surveys.associateBy { it.id }
         val sb = StringBuilder()
         sb.append('\uFEFF')
-        sb.appendLine("調查專案,地點,觀察時間,分類,物種名稱,學名,總數量,主要行為,行為個體明細,棲地環境,微棲地,天氣,緯度,經度,海拔(m),照片檔名,備註")
+        val headerNames = mutableListOf<String>()
+        orderedCols.forEach { col ->
+            if (col == ExcelColumnOption.COORDINATES) {
+                headerNames.add("緯度")
+                headerNames.add("經度")
+            } else {
+                headerNames.add(col.label)
+            }
+        }
+        sb.appendLine(headerNames.joinToString(",") { csvEscape(it) })
         observations.forEach { obs ->
             val location = surveyMap[obs.surveyId]?.location.orEmpty()
             val behDetail = obs.resolvedBehaviorCounts().entries.joinToString(";") { "${it.key}:${it.value}" }
-            val cols = listOf(
-                obs.surveyTitle, location, obs.observedAtText, obs.taxonGroup,
-                obs.speciesName, obs.scientificName, obs.totalCount.toString(),
-                obs.primaryBehavior, behDetail, obs.habitat, obs.microHabitat,
-                obs.weather, obs.latitude, obs.longitude, obs.elevationMeters,
-                obs.photoFileName, obs.notes,
-            )
+            val cols = mutableListOf<String>()
+            orderedCols.forEach { col ->
+                when (col) {
+                    ExcelColumnOption.SURVEY_TITLE -> cols.add(obs.surveyTitle)
+                    ExcelColumnOption.LOCATION -> cols.add(location)
+                    ExcelColumnOption.OBSERVED_AT -> cols.add(obs.observedAtText)
+                    ExcelColumnOption.TAXON -> cols.add(obs.taxonGroup)
+                    ExcelColumnOption.SPECIES_NAME -> cols.add(obs.speciesName)
+                    ExcelColumnOption.SCIENTIFIC_NAME -> cols.add(obs.scientificName)
+                    ExcelColumnOption.TOTAL_COUNT -> cols.add(obs.totalCount.toString())
+                    ExcelColumnOption.PRIMARY_BEHAVIOR -> cols.add(obs.primaryBehavior)
+                    ExcelColumnOption.BEHAVIOR_DETAIL -> cols.add(behDetail)
+                    ExcelColumnOption.HABITAT -> cols.add(obs.habitat)
+                    ExcelColumnOption.MICRO_HABITAT -> cols.add(obs.microHabitat)
+                    ExcelColumnOption.WEATHER -> cols.add(obs.weather)
+                    ExcelColumnOption.COORDINATES -> {
+                        cols.add(obs.latitude)
+                        cols.add(obs.longitude)
+                    }
+                    ExcelColumnOption.ELEVATION -> cols.add(obs.elevationMeters)
+                    ExcelColumnOption.PHOTO_FILE -> cols.add(obs.photoFileName)
+                    ExcelColumnOption.NOTES -> cols.add(obs.notes)
+                }
+            }
             sb.appendLine(cols.joinToString(",") { csvEscape(it) })
         }
         outputStream.write(sb.toString().toByteArray(Charsets.UTF_8))
@@ -233,11 +347,12 @@ object ExcelExporter {
         scopeTitle: String,
         surveys: List<SurveyProject>,
         observations: List<Observation>,
+        config: ExcelExportConfig = ExcelExportConfig(),
     ): Intent {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(exportDir, defaultExcelFileName(scopeTitle))
         file.outputStream().use { out ->
-            writeXlsxToStream(out, scopeTitle, surveys, observations)
+            writeXlsxToStream(out, scopeTitle, surveys, observations, config)
         }
         val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         return Intent(Intent.ACTION_SEND).apply {

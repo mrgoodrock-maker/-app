@@ -3,11 +3,15 @@ package com.example.ui.screens
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,9 +27,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -34,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,8 +57,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.DiversityMetric
 import com.example.data.EcoAnalytics
+import com.example.data.ExcelColumnOption
+import com.example.data.ExcelExportConfig
 import com.example.data.ExcelExporter
+import com.example.data.ExcelSheetOption
 import com.example.data.Observation
 import com.example.data.SurveyProject
 import com.example.ui.components.BehaviorDonutChart
@@ -57,16 +70,20 @@ import com.example.ui.components.EcoChartPalette
 import com.example.ui.components.EcoEmptyState
 import com.example.ui.components.HorizontalBarRow
 import com.example.ui.components.KpiTile
+import com.example.ui.components.RarefactionCurveChart
 import com.example.ui.components.SectionHeader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AnalyticsScreen(
     surveys: List<SurveyProject>,
     observations: List<Observation>,
     initialSurveyId: String?,
+    selectedMetrics: Set<DiversityMetric>,
+    onUpdateSelectedMetrics: (Set<DiversityMetric>) -> Unit,
     onStartQuickLog: () -> Unit,
     onNotify: (String, Boolean) -> Unit,
 ) {
@@ -75,6 +92,20 @@ fun AnalyticsScreen(
 
     var selectedSurveyId by remember(initialSurveyId) { mutableStateOf(initialSurveyId) }
     var matrixTab by remember { mutableStateOf(0) } // 0 = 行為矩陣, 1 = 棲地矩陣
+
+    // Customizable Excel export state
+    var showExportConfig by remember { mutableStateOf(false) }
+    var selectedSheets by remember { mutableStateOf(ExcelSheetOption.entries.toSet()) }
+    var selectedColumns by remember { mutableStateOf(ExcelColumnOption.entries.toSet()) }
+
+    val activeMetrics = selectedMetrics.ifEmpty { DiversityMetric.defaultSelection }
+    val exportConfig = remember(selectedSheets, selectedColumns, activeMetrics) {
+        ExcelExportConfig(
+            selectedSheets = selectedSheets,
+            selectedColumns = selectedColumns,
+            selectedMetrics = activeMetrics,
+        )
+    }
 
     val scopedSurveys = remember(surveys, selectedSurveyId) {
         if (selectedSurveyId == null) surveys else surveys.filter { it.id == selectedSurveyId }
@@ -96,12 +127,18 @@ fun AnalyticsScreen(
                 val res = withContext(Dispatchers.IO) {
                     runCatching {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
-                            ExcelExporter.writeXlsxToStream(out, scopeTitle, scopedSurveys, scopedObservations)
+                            ExcelExporter.writeXlsxToStream(
+                                out,
+                                scopeTitle,
+                                scopedSurveys,
+                                scopedObservations,
+                                exportConfig,
+                            )
                         } ?: error("無法開啟目標檔案")
                     }
                 }
                 res.onSuccess {
-                    onNotify("已成功匯出 5 工作表 Excel 報告 (.xlsx)", false)
+                    onNotify("已成功匯出 ${selectedSheets.size} 個工作表 Excel 報告 (.xlsx)", false)
                 }.onFailure { err ->
                     onNotify("匯出失敗：${err.localizedMessage ?: "未知錯誤"}", true)
                 }
@@ -117,15 +154,48 @@ fun AnalyticsScreen(
                 val res = withContext(Dispatchers.IO) {
                     runCatching {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
-                            ExcelExporter.writeCsvToStream(out, scopedSurveys, scopedObservations)
+                            ExcelExporter.writeCsvToStream(
+                                out,
+                                scopedSurveys,
+                                scopedObservations,
+                                selectedColumns,
+                            )
                         } ?: error("無法開啟目標檔案")
                     }
                 }
                 res.onSuccess {
-                    onNotify("已匯出 UTF-8 CSV 檔案（Excel 開啟不亂碼）", false)
+                    onNotify("已匯出 ${selectedColumns.size} 欄 UTF-8 CSV 檔案", false)
                 }.onFailure { err ->
                     onNotify("匯出 CSV 失敗：${err.localizedMessage ?: "未知錯誤"}", true)
                 }
+            }
+        }
+    }
+
+    // Build dynamic KPI card list for selected numeric diversity metrics
+    val metricTiles = remember(summary, activeMetrics) {
+        buildList {
+            if (DiversityMetric.RICHNESS in activeMetrics) {
+                add(Triple("物種豐富度 S", summary.speciesRichness.toString(), 0))
+                add(Triple("總個體數 N", summary.totalIndividuals.toString(), 1))
+            }
+            if (DiversityMetric.SHANNON in activeMetrics) {
+                add(Triple("香農指數 H'", "%.3f".format(summary.shannonIndex), 0))
+            }
+            if (DiversityMetric.SIMPSON in activeMetrics) {
+                add(Triple("辛普森 1-D", "%.3f".format(summary.simpsonDiversity), 2))
+            }
+            if (DiversityMetric.SIMPSON_DOMINANCE in activeMetrics) {
+                add(Triple("辛普森優勢度 D", "%.3f".format(summary.simpsonDominance), 1))
+            }
+            if (DiversityMetric.EVENNESS in activeMetrics) {
+                add(Triple("均勻度 J'", "%.3f".format(summary.evennessIndex), 0))
+            }
+            if (DiversityMetric.MARGALEF in activeMetrics) {
+                add(Triple("瑪格利夫 D_Mg", "%.3f".format(summary.margalefIndex), 2))
+            }
+            if (DiversityMetric.BERGER_PARKER in activeMetrics) {
+                add(Triple("伯格-帕克 d", "%.3f".format(summary.bergerParkerIndex), 1))
             }
         }
     }
@@ -170,13 +240,13 @@ fun AnalyticsScreen(
             item {
                 EcoEmptyState(
                     title = "尚無可供分析的調查資料",
-                    subtitle = "新增幾筆物種觀察後，這裡會自動計算多樣性指數、行為與棲地比例並支援匯出 Excel。",
+                    subtitle = "新增幾筆物種觀察後，這裡會自動計算多樣性指數、稀釋曲線、行為與棲地比例並支援客製化匯出 Excel。",
                     buttonLabel = "前往新增記錄",
                     onAction = onStartQuickLog,
                 )
             }
         } else {
-            // Export Action Card (prominent & crystal clear)
+            // Export Action Card + Customizable Sheets/Columns
             item {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -204,10 +274,162 @@ fun AnalyticsScreen(
                             )
                         }
                         Text(
-                            text = "內含 5 個工作表：調查總表（含多樣性指數）、原始記錄、物種×行為統計矩陣、物種×棲地統計矩陣、行為與棲地佔比總計。",
+                            text = "目前將輸出 ${selectedSheets.size} 個工作表、${activeMetrics.size} 項分析指標與 ${selectedColumns.size} 個原始記錄欄位。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.86f),
                         )
+
+                        // Toggle for custom Excel export options
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showExportConfig = !showExportConfig }
+                                .testTag("toggle_export_config"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Tune,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = "自訂 Excel 匯出內容",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                Icon(
+                                    if (showExportConfig) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                    contentDescription = if (showExportConfig) "收合匯出選項" else "展開匯出選項",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showExportConfig) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "1. 選擇工作表（至少 1 個）",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        TextButton(
+                                            onClick = { selectedSheets = ExcelSheetOption.entries.toSet() },
+                                        ) {
+                                            Text("全選")
+                                        }
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        ExcelSheetOption.entries.forEach { sheet ->
+                                            val checked = sheet in selectedSheets
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .clickable {
+                                                        selectedSheets = if (checked) {
+                                                            if (selectedSheets.size > 1) selectedSheets - sheet else {
+                                                                onNotify("至少須保留 1 個工作表", true)
+                                                                selectedSheets
+                                                            }
+                                                        } else {
+                                                            selectedSheets + sheet
+                                                        }
+                                                    },
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Checkbox(
+                                                    checked = checked,
+                                                    onCheckedChange = null,
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = sheet.label,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "2. 原始記錄 / CSV 欄位（至少 1 欄）",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        TextButton(
+                                            onClick = { selectedColumns = ExcelColumnOption.entries.toSet() },
+                                        ) {
+                                            Text("全選")
+                                        }
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        ExcelColumnOption.entries.forEach { col ->
+                                            val selected = col in selectedColumns
+                                            FilterChip(
+                                                selected = selected,
+                                                onClick = {
+                                                    selectedColumns = if (selected) {
+                                                        if (selectedColumns.size > 1) selectedColumns - col else {
+                                                            onNotify("至少須保留 1 個輸出欄位", true)
+                                                            selectedColumns
+                                                        }
+                                                    } else {
+                                                        selectedColumns + col
+                                                    }
+                                                },
+                                                label = { Text(col.label, style = MaterialTheme.typography.bodySmall) },
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "註：工作表「調查總表」中的多樣性指數將同步依據下方多選的指標輸出。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -236,6 +458,7 @@ fun AnalyticsScreen(
                                                     scopeTitle,
                                                     scopedSurveys,
                                                     scopedObservations,
+                                                    exportConfig,
                                                 )
                                             }
                                         }
@@ -269,39 +492,107 @@ fun AnalyticsScreen(
                         ) {
                             Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("另存 CSV 原始檔（UTF-8 BOM）")
+                            Text("另存 CSV 原始檔（依勾選欄位）")
                         }
                     }
                 }
             }
 
-            // Diversity Metrics Grid
+            // Multi-select Diversity Index Chooser
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                AnalyticsCard(
+                    title = "多樣性指數分析類型（可多選）",
+                    subtitle = "已選擇 ${activeMetrics.size} / ${DiversityMetric.entries.size} 項，選擇將自動同步至雲端帳號",
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        KpiTile("物種豐富度 S", summary.speciesRichness.toString(), Modifier.weight(1f))
-                        KpiTile(
-                            "總個體數 N",
-                            summary.totalIndividuals.toString(),
-                            Modifier.weight(1f),
-                            accentColor = MaterialTheme.colorScheme.secondary,
-                        )
+                        DiversityMetric.entries.forEach { metric ->
+                            val selected = metric in activeMetrics
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    val next = if (selected) {
+                                        if (activeMetrics.size > 1) activeMetrics - metric else {
+                                            onNotify("至少須選擇 1 項分析指標", true)
+                                            activeMetrics
+                                        }
+                                    } else {
+                                        activeMetrics + metric
+                                    }
+                                    if (next != activeMetrics) {
+                                        onUpdateSelectedMetrics(next)
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = "${metric.label.substringBefore(" /").substringBefore("指數")} (${metric.symbol})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                },
+                                modifier = Modifier.testTag("metric_chip_${metric.name.lowercase()}"),
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.End,
                     ) {
-                        KpiTile("香農指數 H'", "%.3f".format(summary.shannonIndex), Modifier.weight(1f))
-                        KpiTile(
-                            "辛普森 1-D",
-                            "%.3f".format(summary.simpsonDiversity),
-                            Modifier.weight(1f),
-                            accentColor = MaterialTheme.colorScheme.tertiary,
+                        TextButton(
+                            onClick = { onUpdateSelectedMetrics(DiversityMetric.entries.toSet()) },
+                            enabled = activeMetrics.size < DiversityMetric.entries.size,
+                        ) {
+                            Text("全選所有指標")
+                        }
+                    }
+                }
+            }
+
+            // Dynamic Diversity Metrics Grid (renders only selected numeric metrics)
+            if (metricTiles.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        metricTiles.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                pair.forEach { (label, value, accentIdx) ->
+                                    val accent = when (accentIdx) {
+                                        1 -> MaterialTheme.colorScheme.secondary
+                                        2 -> MaterialTheme.colorScheme.tertiary
+                                        else -> MaterialTheme.colorScheme.primary
+                                    }
+                                    KpiTile(
+                                        label = label,
+                                        value = value,
+                                        accentColor = accent,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Rarefaction Curve Card (when selected)
+            if (DiversityMetric.RAREFACTION in activeMetrics) {
+                item {
+                    AnalyticsCard(
+                        title = "物種稀釋曲線（Rarefaction Curve）",
+                        subtitle = "Hurlbert (1971) 預期物種數 E[Sₙ]：曲線趨平代表抽樣趨近完整",
+                    ) {
+                        RarefactionCurveChart(
+                            points = summary.rarefactionCurve,
+                            totalSpecies = summary.speciesRichness,
+                            totalIndividuals = summary.totalIndividuals,
+                            modifier = Modifier.testTag("rarefaction_curve_chart"),
                         )
-                        KpiTile("均勻度 J'", "%.3f".format(summary.evennessIndex), Modifier.weight(1f))
                     }
                 }
             }

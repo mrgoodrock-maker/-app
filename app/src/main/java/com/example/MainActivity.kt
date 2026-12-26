@@ -19,11 +19,13 @@ import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Forest
 import androidx.compose.material.icons.filled.ListAlt
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Forest
 import androidx.compose.material.icons.outlined.ListAlt
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +69,7 @@ import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.HubScreen
 import com.example.ui.screens.QuickLogScreen
 import com.example.ui.screens.RecordsScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.EcoSurveyTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -135,12 +138,18 @@ private fun AuthenticatedEcoApp(
         },
     )
 
+    val preferencesState by viewModel.preferencesState.collectAsStateWithLifecycle()
     val surveysState by viewModel.surveysState.collectAsStateWithLifecycle()
     val observationsState by viewModel.observationsState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val activeSurveyId by viewModel.activeSurveyId.collectAsStateWithLifecycle()
     val editingObservation by viewModel.editingObservation.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+
+    val effectiveBehaviors = remember(preferencesState) { preferencesState.effectiveBehaviors() }
+    val effectiveHabitats = remember(preferencesState) { preferencesState.effectiveHabitats() }
+    val effectiveMicroHabitats = remember(preferencesState) { preferencesState.effectiveMicroHabitats() }
+    val selectedMetrics = remember(preferencesState) { preferencesState.effectiveSelectedMetrics() }
 
     val surveys = (surveysState as? DataUiState.Success)?.data.orEmpty()
     val observations = (observationsState as? DataUiState.Success)?.data.orEmpty()
@@ -171,6 +180,7 @@ private fun AuthenticatedEcoApp(
         Triple(EcoTab.LOG, Icons.Filled.AddCircle, Icons.Outlined.AddCircleOutline),
         Triple(EcoTab.RECORDS, Icons.Filled.ListAlt, Icons.Outlined.ListAlt),
         Triple(EcoTab.ANALYTICS, Icons.Filled.BarChart, Icons.Outlined.BarChart),
+        Triple(EcoTab.SETTINGS, Icons.Filled.Settings, Icons.Outlined.Settings),
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -273,6 +283,7 @@ private fun AuthenticatedEcoApp(
                                 userEmail = userEmail,
                                 surveysState = surveysState,
                                 observationsState = observationsState,
+                                availableHabitats = effectiveHabitats,
                                 isSaving = isSaving,
                                 onCreateSurvey = { title, loc, date, w, hab, notes ->
                                     viewModel.createSurvey(title, loc, date, w, hab, notes)
@@ -288,6 +299,7 @@ private fun AuthenticatedEcoApp(
                                     analyticsScopeSurveyId = surveyId
                                     viewModel.selectTab(EcoTab.ANALYTICS)
                                 },
+                                onOpenSettings = { viewModel.selectTab(EcoTab.SETTINGS) },
                                 onSignOut = {
                                     signOut(credentialManager, scope)
                                 },
@@ -300,6 +312,9 @@ private fun AuthenticatedEcoApp(
                                 pastObservations = observations,
                                 activeSurveyId = activeSurveyId,
                                 editingObservation = editingObservation,
+                                availableBehaviors = effectiveBehaviors,
+                                availableHabitats = effectiveHabitats,
+                                availableMicroHabitats = effectiveMicroHabitats,
                                 isSaving = isSaving,
                                 onSelectSurvey = { viewModel.selectActiveSurvey(it) },
                                 onCreateSurveyInline = { title, loc, date, w, hab, notes ->
@@ -347,7 +362,29 @@ private fun AuthenticatedEcoApp(
                                 surveys = surveys,
                                 observations = observations,
                                 initialSurveyId = analyticsScopeSurveyId,
+                                selectedMetrics = selectedMetrics,
+                                onUpdateSelectedMetrics = { metrics -> viewModel.saveSelectedMetrics(metrics) },
                                 onStartQuickLog = { viewModel.startQuickLog() },
+                                onNotify = { msg, isErr -> viewModel.notifyMessage(msg, isErr) },
+                            )
+
+                            EcoTab.SETTINGS -> SettingsScreen(
+                                userDisplayName = userDisplayName,
+                                userEmail = userEmail,
+                                behaviors = effectiveBehaviors,
+                                habitats = effectiveHabitats,
+                                microHabitats = effectiveMicroHabitats,
+                                hasCustomBehaviors = preferencesState.customBehaviors.isNotEmpty(),
+                                hasCustomHabitats = preferencesState.customHabitats.isNotEmpty(),
+                                hasCustomMicroHabitats = preferencesState.customMicroHabitats.isNotEmpty(),
+                                isSaving = isSaving,
+                                onSaveBehaviors = { list -> viewModel.saveCustomBehaviors(list) },
+                                onSaveHabitats = { list -> viewModel.saveCustomHabitats(list) },
+                                onSaveMicroHabitats = { list -> viewModel.saveCustomMicroHabitats(list) },
+                                onResetAllTerminology = { viewModel.resetTerminologyToDefaults() },
+                                onSignOut = {
+                                    signOut(credentialManager, scope)
+                                },
                                 onNotify = { msg, isErr -> viewModel.notifyMessage(msg, isErr) },
                             )
                         }

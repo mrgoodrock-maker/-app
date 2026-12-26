@@ -32,6 +32,81 @@ class EcoRepository(
     private fun observationsRef(uid: String) =
         db.collection("users").document(uid).collection("observations")
 
+    private fun preferencesDocRef(uid: String) =
+        db.collection("users").document(uid).collection("settings").document("preferences")
+
+    fun observePreferences(expectedUid: String): Flow<UserPreferences> = flow {
+        val uid = requireUserId()
+        check(uid == expectedUid) { "登入帳號已變更。" }
+        val path = "users/$uid/settings/preferences"
+        emitAll(
+            preferencesDocRef(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObject(
+                        UserPreferences::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ) ?: UserPreferences(userId = uid)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val root = firestoreError ?: (error as? Exception)
+                    if (root != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(root, OperationType.GET, path)
+                    }
+                    emit(UserPreferences(userId = uid))
+                }
+        )
+    }
+
+    suspend fun savePreferences(
+        customBehaviors: List<String>? = null,
+        customHabitats: List<String>? = null,
+        customMicroHabitats: List<String>? = null,
+        selectedMetrics: List<String>? = null,
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/settings/preferences"
+        return try {
+            val uid = requireUserId()
+            val docRef = preferencesDocRef(uid)
+            path = docRef.path
+            val existing = docRef.get().await()
+
+            val cleanMap = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            customBehaviors?.let { list ->
+                cleanMap["customBehaviors"] = list.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(40)
+            }
+            customHabitats?.let { list ->
+                cleanMap["customHabitats"] = list.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(40)
+            }
+            customMicroHabitats?.let { list ->
+                cleanMap["customMicroHabitats"] = list.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(40)
+            }
+            selectedMetrics?.let { list ->
+                cleanMap["selectedMetrics"] = list.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(15)
+            }
+
+            if (existing.exists()) {
+                docRef.update(cleanMap).await()
+            } else {
+                cleanMap["userId"] = uid
+                cleanMap["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(cleanMap).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     fun observeSurveys(expectedUid: String): Flow<List<SurveyProject>> = flow {
         val uid = requireUserId()
         check(uid == expectedUid) { "登入帳號已變更。" }

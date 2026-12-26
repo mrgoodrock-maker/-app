@@ -45,8 +45,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -60,6 +63,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.CountStat
 import com.example.data.EcoCatalog
+import com.example.data.RarefactionPoint
 import com.example.data.SurveyProject
 import com.example.ui.theme.ChartCreek
 import com.example.ui.theme.ChartForest
@@ -407,10 +411,210 @@ fun HorizontalBarRow(
     }
 }
 
+@Composable
+fun RarefactionCurveChart(
+    points: List<RarefactionPoint>,
+    totalSpecies: Int,
+    totalIndividuals: Long,
+    modifier: Modifier = Modifier,
+) {
+    val lineColor = MaterialTheme.colorScheme.primary
+    val accentDotColor = MaterialTheme.colorScheme.secondary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val areaTopColor = lineColor.copy(alpha = 0.24f)
+    val areaBottomColor = lineColor.copy(alpha = 0.02f)
+
+    if (points.size < 2 || totalIndividuals < 2L) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "目前樣本個體數不足（至少需要 2 隻／株個體），新增更多觀察記錄後將自動繪製物種稀釋曲線。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(14.dp),
+            )
+        }
+        return
+    }
+
+    val maxN = points.last().sampleIndividuals.coerceAtLeast(1).toFloat()
+    val maxS = maxOf(points.maxOf { it.expectedSpecies }, totalSpecies.toDouble(), 1.0).toFloat()
+    val minS = 0f
+    val midPoint = points[points.size / 2]
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Y-axis ticks
+            Column(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(176.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End,
+            ) {
+                Text(
+                    text = "${"%.0f".format(maxS)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "${"%.1f".format(maxS / 2f)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "0",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            // Curve Canvas
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(176.dp),
+            ) {
+                val padTop = 10.dp.toPx()
+                val padBottom = 10.dp.toPx()
+                val padStart = 4.dp.toPx()
+                val padEnd = 8.dp.toPx()
+                val chartW = (size.width - padStart - padEnd).coerceAtLeast(1f)
+                val chartH = (size.height - padTop - padBottom).coerceAtLeast(1f)
+
+                fun toX(n: Int): Float = padStart + ((n - 1f) / (maxN - 1f).coerceAtLeast(1f)) * chartW
+                fun toY(s: Double): Float = padTop + (1f - ((s.toFloat() - minS) / (maxS - minS).coerceAtLeast(0.01f))) * chartH
+
+                // Horizontal reference gridlines
+                for (i in 0..4) {
+                    val y = padTop + (i / 4f) * chartH
+                    drawLine(
+                        color = gridColor.copy(alpha = if (i == 4) 0.9f else 0.45f),
+                        start = Offset(padStart, y),
+                        end = Offset(padStart + chartW, y),
+                        strokeWidth = if (i == 4) 1.5.dp.toPx() else 1.dp.toPx(),
+                    )
+                }
+                // Left axis line
+                drawLine(
+                    color = gridColor.copy(alpha = 0.9f),
+                    start = Offset(padStart, padTop),
+                    end = Offset(padStart, padTop + chartH),
+                    strokeWidth = 1.5.dp.toPx(),
+                )
+
+                val linePath = Path()
+                val fillPath = Path()
+                points.forEachIndexed { idx, pt ->
+                    val x = toX(pt.sampleIndividuals)
+                    val y = toY(pt.expectedSpecies)
+                    if (idx == 0) {
+                        linePath.moveTo(x, y)
+                        fillPath.moveTo(x, padTop + chartH)
+                        fillPath.lineTo(x, y)
+                    } else {
+                        val prev = points[idx - 1]
+                        val prevX = toX(prev.sampleIndividuals)
+                        val prevY = toY(prev.expectedSpecies)
+                        val ctrlX = (prevX + x) / 2f
+                        linePath.cubicTo(ctrlX, prevY, ctrlX, y, x, y)
+                        fillPath.cubicTo(ctrlX, prevY, ctrlX, y, x, y)
+                    }
+                }
+                val lastX = toX(points.last().sampleIndividuals)
+                fillPath.lineTo(lastX, padTop + chartH)
+                fillPath.close()
+
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(areaTopColor, areaBottomColor),
+                        startY = padTop,
+                        endY = padTop + chartH,
+                    ),
+                )
+                drawPath(
+                    path = linePath,
+                    color = lineColor,
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+
+                // Key anchor dots (start, mid, end)
+                val highlightPoints = listOf(points.first(), midPoint, points.last())
+                highlightPoints.forEach { pt ->
+                    val cx = toX(pt.sampleIndividuals)
+                    val cy = toY(pt.expectedSpecies)
+                    drawCircle(color = Color.White, radius = 5.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(color = accentDotColor, radius = 3.5.dp.toPx(), center = Offset(cx, cy))
+                }
+            }
+        }
+        // X-axis tick labels
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 44.dp, end = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "n = ${points.first().sampleIndividuals}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "n = ${midPoint.sampleIndividuals} (${"%.1f".format(midPoint.expectedSpecies)} 種)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "n = ${points.last().sampleIndividuals}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // Quick summary footer
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "抽樣個體數 (n) → 預期物種數 E[Sₙ]",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "S = $totalSpecies 種 / N = $totalIndividuals",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SurveyFormDialog(
     initialSurvey: SurveyProject? = null,
+    availableHabitats: List<String> = EcoCatalog.habitats,
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (title: String, location: String, surveyDate: String, weather: String, primaryHabitat: String, notes: String) -> Unit,
@@ -418,11 +622,18 @@ fun SurveyFormDialog(
     val defaultDate = remember {
         SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
     }
+    val habitatOptions = remember(availableHabitats, initialSurvey?.primaryHabitat) {
+        val base = availableHabitats.filter { it.isNotBlank() }.ifEmpty { EcoCatalog.habitats }
+        val existing = initialSurvey?.primaryHabitat?.trim().orEmpty()
+        if (existing.isNotEmpty() && existing !in base) listOf(existing) + base else base
+    }
     var title by remember(initialSurvey) { mutableStateOf(initialSurvey?.title.orEmpty()) }
     var location by remember(initialSurvey) { mutableStateOf(initialSurvey?.location.orEmpty()) }
     var surveyDate by remember(initialSurvey) { mutableStateOf(initialSurvey?.surveyDate?.ifBlank { defaultDate } ?: defaultDate) }
     var weather by remember(initialSurvey) { mutableStateOf(initialSurvey?.weather?.ifBlank { "晴" } ?: "晴") }
-    var primaryHabitat by remember(initialSurvey) { mutableStateOf(initialSurvey?.primaryHabitat?.ifBlank { EcoCatalog.habitats.first() } ?: EcoCatalog.habitats.first()) }
+    var primaryHabitat by remember(initialSurvey, habitatOptions) {
+        mutableStateOf(initialSurvey?.primaryHabitat?.ifBlank { habitatOptions.first() } ?: habitatOptions.first())
+    }
     var notes by remember(initialSurvey) { mutableStateOf(initialSurvey?.notes.orEmpty()) }
     var showError by remember { mutableStateOf(false) }
 
@@ -480,7 +691,7 @@ fun SurveyFormDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    EcoCatalog.habitats.forEach { hab ->
+                    habitatOptions.forEach { hab ->
                         FilterChip(
                             selected = primaryHabitat == hab,
                             onClick = { primaryHabitat = hab },

@@ -122,5 +122,49 @@ service cloud.firestore {
 
       allow delete: if isOwner(userId) && isValidId(observationId);
     }
+
+    function isValidOptionalStringList(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (
+        data[key] is list &&
+        data[key].size() <= maxLen &&
+        (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
+    function isValidPreferences(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidOptionalStringList(data, 'customBehaviors', 40) &&
+        isValidOptionalStringList(data, 'customHabitats', 40) &&
+        isValidOptionalStringList(data, 'customMicroHabitats', 40) &&
+        isValidOptionalStringList(data, 'selectedMetrics', 15) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(settingId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(settingId) &&
+        incoming().keys().hasAll(['userId', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'customBehaviors', 'customHabitats', 'customMicroHabitats',
+          'selectedMetrics', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidPreferences(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(settingId) &&
+        isValidPreferences(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'customBehaviors', 'customHabitats', 'customMicroHabitats',
+          'selectedMetrics', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(settingId);
+    }
   }
 }

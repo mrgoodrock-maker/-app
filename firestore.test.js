@@ -186,3 +186,44 @@ test("Cross-user isolation blocks Bob from reading or modifying Alice's data", a
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("observations").get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("observations").doc("obs_1").update({ totalCount: 99 }));
 });
+
+test("Owner can manage custom terminology and metric preferences; cross-user and invalid payloads fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const prefsRef = aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences");
+  const now = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    prefsRef.set({
+      userId: ALICE_UID,
+      customBehaviors: ["覓食", "鳴叫", "求偶展示"],
+      customHabitats: ["森林/樹冠", "竹林"],
+      customMicroHabitats: ["高層樹冠", "苔蘚地面"],
+      selectedMetrics: ["RICHNESS", "SHANNON", "RAREFACTION"],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    prefsRef.update({
+      customBehaviors: ["覓食", "鳴叫", "求偶展示", "警戒"],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Oversized list (>40 items) rejected
+  await assertFails(
+    prefsRef.update({
+      customBehaviors: Array.from({ length: 41 }, (_, i) => `行為_${i}`),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Cross-user access denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences").update({
+    customBehaviors: ["竄改"],
+    updatedAt: new Date(Date.now() - 500),
+  }));
+});

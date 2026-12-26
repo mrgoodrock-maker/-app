@@ -91,6 +91,9 @@ fun QuickLogScreen(
     pastObservations: List<Observation>,
     activeSurveyId: String?,
     editingObservation: Observation?,
+    availableBehaviors: List<String> = EcoCatalog.behaviors,
+    availableHabitats: List<String> = EcoCatalog.habitats,
+    availableMicroHabitats: List<String> = EcoCatalog.microHabitats,
     isSaving: Boolean,
     onSelectSurvey: (String) -> Unit,
     onCreateSurveyInline: (String, String, String, String, String, String) -> Unit,
@@ -130,15 +133,35 @@ fun QuickLogScreen(
         surveys.firstOrNull { it.id == targetId } ?: surveys.firstOrNull()
     }
 
+    val behaviorOptions = remember(availableBehaviors, editingObservation?.id) {
+        val base = availableBehaviors.filter { it.isNotBlank() }.ifEmpty { EcoCatalog.behaviors }
+        val extras = editingObservation?.let { obs ->
+            (listOf(obs.primaryBehavior) + obs.resolvedBehaviorCounts().keys).filter { it.isNotBlank() && it !in base }
+        }.orEmpty().distinct()
+        base + extras
+    }
+    val habitatOptions = remember(availableHabitats, editingObservation?.id, selectedSurvey?.primaryHabitat) {
+        val base = availableHabitats.filter { it.isNotBlank() }.ifEmpty { EcoCatalog.habitats }
+        val extras = listOfNotNull(editingObservation?.habitat, selectedSurvey?.primaryHabitat)
+            .filter { it.isNotBlank() && it !in base }
+            .distinct()
+        base + extras
+    }
+    val microHabitatOptions = remember(availableMicroHabitats, editingObservation?.id) {
+        val base = availableMicroHabitats.filter { it.isNotBlank() }.ifEmpty { EcoCatalog.microHabitats }
+        val existing = editingObservation?.microHabitat?.trim().orEmpty()
+        if (existing.isNotEmpty() && existing !in base) base + existing else base
+    }
+
     var surveyMenuExpanded by remember { mutableStateOf(false) }
     var speciesName by remember { mutableStateOf("") }
     var scientificName by remember { mutableStateOf("") }
     var taxonGroup by remember { mutableStateOf("鳥類") }
     var totalCount by remember { mutableIntStateOf(1) }
-    var primaryBehavior by remember { mutableStateOf("覓食") }
+    var primaryBehavior by remember { mutableStateOf(behaviorOptions.first()) }
     var splitBehaviorMode by remember { mutableStateOf(false) }
     val behaviorMap = remember { mutableStateMapOf<String, Int>() }
-    var habitat by remember { mutableStateOf(EcoCatalog.habitats.first()) }
+    var habitat by remember { mutableStateOf(habitatOptions.first()) }
     var microHabitat by remember { mutableStateOf("") }
     var observedAtText by remember { mutableStateOf(currentTimeText) }
     var weather by remember { mutableStateOf("晴") }
@@ -152,6 +175,17 @@ fun QuickLogScreen(
     var speciesError by remember { mutableStateOf(false) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
 
+    LaunchedEffect(behaviorOptions) {
+        if (editingObservation == null && primaryBehavior !in behaviorOptions) {
+            primaryBehavior = behaviorOptions.first()
+        }
+    }
+    LaunchedEffect(habitatOptions) {
+        if (editingObservation == null && habitat !in habitatOptions) {
+            habitat = habitatOptions.first()
+        }
+    }
+
     // Hydrate form when switching edit mode or survey defaults
     LaunchedEffect(editingObservation?.id) {
         val obs = editingObservation
@@ -160,13 +194,13 @@ fun QuickLogScreen(
             scientificName = obs.scientificName
             taxonGroup = obs.taxonGroup.ifBlank { "鳥類" }
             totalCount = obs.totalCount.toInt().coerceAtLeast(1)
-            primaryBehavior = obs.primaryBehavior.ifBlank { EcoCatalog.behaviors.first() }
+            primaryBehavior = obs.primaryBehavior.ifBlank { behaviorOptions.first() }
             behaviorMap.clear()
             obs.resolvedBehaviorCounts().forEach { (k, v) ->
                 behaviorMap[k] = v.toInt()
             }
             splitBehaviorMode = behaviorMap.size > 1
-            habitat = obs.habitat.ifBlank { EcoCatalog.habitats.first() }
+            habitat = obs.habitat.ifBlank { habitatOptions.first() }
             microHabitat = obs.microHabitat
             observedAtText = obs.observedAtText.ifBlank { currentTimeText }
             weather = obs.weather.ifBlank { "晴" }
@@ -518,7 +552,7 @@ fun QuickLogScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            EcoCatalog.behaviors.forEach { beh ->
+                            behaviorOptions.forEach { beh ->
                                 FilterChip(
                                     selected = primaryBehavior == beh,
                                     onClick = { primaryBehavior = beh },
@@ -558,7 +592,7 @@ fun QuickLogScreen(
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            EcoCatalog.behaviors.forEach { beh ->
+                            behaviorOptions.forEach { beh ->
                                 val c = behaviorMap[beh] ?: 0
                                 Row(
                                     modifier = Modifier
@@ -618,7 +652,7 @@ fun QuickLogScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        EcoCatalog.habitats.forEach { hab ->
+                        habitatOptions.forEach { hab ->
                             FilterChip(
                                 selected = habitat == hab,
                                 onClick = { habitat = hab },
@@ -635,7 +669,7 @@ fun QuickLogScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        EcoCatalog.microHabitats.forEach { mh ->
+                        microHabitatOptions.forEach { mh ->
                             FilterChip(
                                 selected = microHabitat == mh,
                                 onClick = { microHabitat = if (microHabitat == mh) "" else mh },
@@ -896,6 +930,7 @@ fun QuickLogScreen(
     if (showCreateSurveyDialog) {
         SurveyFormDialog(
             initialSurvey = null,
+            availableHabitats = habitatOptions,
             isSaving = isSaving,
             onDismiss = { showCreateSurveyDialog = false },
             onConfirm = { title, location, date, w, hab, n ->

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Forest
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,8 +61,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.EcoAnalytics
+import com.example.data.EcoCatalog
 import com.example.data.Observation
 import com.example.data.SurveyProject
 import com.example.ui.DataUiState
@@ -77,12 +80,14 @@ fun HubScreen(
     userEmail: String,
     surveysState: DataUiState<List<SurveyProject>>,
     observationsState: DataUiState<List<Observation>>,
+    availableHabitats: List<String> = EcoCatalog.habitats,
     isSaving: Boolean,
     onCreateSurvey: (String, String, String, String, String, String) -> Unit,
     onUpdateSurvey: (String, String, String, String, String, String, String) -> Unit,
     onDeleteSurvey: (SurveyProject, List<Observation>) -> Unit,
     onQuickLog: (String) -> Unit,
     onOpenAnalytics: (String?) -> Unit,
+    onOpenSettings: () -> Unit = {},
     onSignOut: () -> Unit,
     showCreateDialogExternal: Boolean,
     onDismissCreateDialog: () -> Unit,
@@ -207,7 +212,22 @@ fun HubScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
+                                        Text(
+                                            text = "版本 v${BuildConfig.VERSION_NAME}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
                                     }
+                                    DropdownMenuItem(
+                                        text = { Text("設定與更新日誌") },
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.Settings, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            showAccountMenu = false
+                                            onOpenSettings()
+                                        },
+                                    )
                                     DropdownMenuItem(
                                         text = { Text("登出帳號") },
                                         leadingIcon = {
@@ -409,6 +429,7 @@ fun HubScreen(
     if (showCreateDialogExternal || editingSurvey?.id == "__NEW__") {
         SurveyFormDialog(
             initialSurvey = null,
+            availableHabitats = availableHabitats,
             isSaving = isSaving,
             onDismiss = {
                 editingSurvey = null
@@ -424,6 +445,7 @@ fun HubScreen(
         val target = editingSurvey!!
         SurveyFormDialog(
             initialSurvey = target,
+            availableHabitats = availableHabitats,
             isSaving = isSaving,
             onDismiss = { editingSurvey = null },
             onConfirm = { title, location, date, weather, habitat, notes ->

@@ -2,9 +2,11 @@ package com.example.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.DiversityMetric
 import com.example.data.EcoRepository
 import com.example.data.Observation
 import com.example.data.SurveyProject
+import com.example.data.UserPreferences
 import com.example.data.friendlyFirestoreMessage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -31,6 +33,7 @@ enum class EcoTab(val label: String) {
     LOG("記錄"),
     RECORDS("清單"),
     ANALYTICS("分析"),
+    SETTINGS("設定"),
 }
 
 sealed interface UiEvent {
@@ -42,6 +45,21 @@ class EcoViewModel(
     private val repository: EcoRepository,
     val currentUserId: String,
 ) : ViewModel() {
+
+    val preferencesState: StateFlow<UserPreferences> =
+        repository.observePreferences(currentUserId)
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(UserPreferences(userId = currentUserId))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UserPreferences(userId = currentUserId),
+            )
 
     val surveysState: StateFlow<DataUiState<List<SurveyProject>>> =
         repository.observeSurveys(currentUserId)
@@ -266,6 +284,80 @@ class EcoViewModel(
             _isSaving.value = false
             result.onSuccess {
                 _events.tryEmit(UiEvent.Message("已刪除「${obs.speciesName}」記錄"))
+            }.onFailure { err ->
+                _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
+            }
+        }
+    }
+
+    fun saveCustomBehaviors(list: List<String>) {
+        if (_isSaving.value) return
+        val cleaned = list.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(40)
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.savePreferences(customBehaviors = cleaned)
+            _isSaving.value = false
+            result.onSuccess {
+                _events.tryEmit(UiEvent.Message("已更新自訂行為名詞"))
+            }.onFailure { err ->
+                _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
+            }
+        }
+    }
+
+    fun saveCustomHabitats(list: List<String>) {
+        if (_isSaving.value) return
+        val cleaned = list.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(40)
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.savePreferences(customHabitats = cleaned)
+            _isSaving.value = false
+            result.onSuccess {
+                _events.tryEmit(UiEvent.Message("已更新自訂棲地名詞"))
+            }.onFailure { err ->
+                _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
+            }
+        }
+    }
+
+    fun saveCustomMicroHabitats(list: List<String>) {
+        if (_isSaving.value) return
+        val cleaned = list.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(40)
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.savePreferences(customMicroHabitats = cleaned)
+            _isSaving.value = false
+            result.onSuccess {
+                _events.tryEmit(UiEvent.Message("已更新自訂微棲地名詞"))
+            }.onFailure { err ->
+                _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
+            }
+        }
+    }
+
+    fun saveSelectedMetrics(metrics: Set<DiversityMetric>) {
+        val safe = metrics.ifEmpty { DiversityMetric.defaultSelection }
+        val orderedIds = DiversityMetric.entries.filter { it in safe }.map { it.name }
+        viewModelScope.launch {
+            val result = repository.savePreferences(selectedMetrics = orderedIds)
+            result.onFailure { err ->
+                _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
+            }
+        }
+    }
+
+    fun resetTerminologyToDefaults() {
+        if (_isSaving.value) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.savePreferences(
+                customBehaviors = emptyList(),
+                customHabitats = emptyList(),
+                customMicroHabitats = emptyList(),
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                _events.tryEmit(UiEvent.Message("已恢復所有生態名詞為預設值"))
             }.onFailure { err ->
                 _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
             }

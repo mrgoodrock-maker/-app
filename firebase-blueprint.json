@@ -151,6 +151,44 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Per-user customizable ecological terminology (behaviors, habitats, micro-habitats) and preferred analytics indices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "customBehaviors": {
+          "type": "array",
+          "description": "Ordered list of custom behavior terms (0-40 items)."
+        },
+        "customHabitats": {
+          "type": "array",
+          "description": "Ordered list of custom habitat terms (0-40 items)."
+        },
+        "customMicroHabitats": {
+          "type": "array",
+          "description": "Ordered list of custom micro-habitat terms (0-40 items)."
+        },
+        "selectedMetrics": {
+          "type": "array",
+          "description": "Enabled diversity analysis metric IDs (0-15 items)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation; immutable."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on every write."
+        }
+      },
+      "required": ["userId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -161,6 +199,10 @@
     "/users/{userId}/observations/{observationId}": {
       "schema": { "$ref": "#/entities/Observation" },
       "description": "Per-user ecological species observation records with behavior counts and habitats."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Per-user customizable terminology and analysis preferences."
     }
   }
 }
