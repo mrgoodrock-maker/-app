@@ -5,204 +5,143 @@
       "description": "A field ecological survey session or site project owned by an authenticated user.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID."
-        },
-        "title": {
-          "type": "string",
-          "description": "Survey name or transect title (1-80 chars)."
-        },
-        "location": {
-          "type": "string",
-          "description": "Optional site or trail name (0-120 chars)."
-        },
-        "surveyDate": {
-          "type": "string",
-          "description": "Survey date text in YYYY-MM-DD format."
-        },
-        "weather": {
-          "type": "string",
-          "description": "Optional general weather condition (0-40 chars)."
-        },
-        "primaryHabitat": {
-          "type": "string",
-          "description": "Primary habitat environment category (1-40 chars)."
-        },
-        "notes": {
-          "type": "string",
-          "description": "Optional survey notes (0-1000 chars)."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation; immutable."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp() on every write."
-        }
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Survey name or transect title (1-80 chars)." },
+        "location": { "type": "string", "description": "Optional site or trail name (0-120 chars)." },
+        "surveyDate": { "type": "string", "description": "Survey date text in YYYY-MM-DD format." },
+        "weather": { "type": "string", "description": "Optional general weather condition (0-40 chars)." },
+        "primaryHabitat": { "type": "string", "description": "Primary habitat environment category (1-40 chars)." },
+        "notes": { "type": "string", "description": "Optional survey notes (0-1000 chars)." },
+        "enabledLogFields": { "type": "array", "description": "Enabled quick-log field keys for this survey (0-20 items)." },
+        "enabledMorphometrics": { "type": "array", "description": "Enabled morphometric keys for this survey (0-30 items)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "title", "surveyDate", "primaryHabitat", "createdAt", "updatedAt"]
     },
     "Observation": {
       "title": "Observation",
-      "description": "An ecological species observation record with individual behavior counts, habitat environment, and optional photo metadata.",
+      "description": "An ecological species observation record with behaviors, habitat, morphometrics, and optional photo metadata.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID."
-        },
-        "surveyId": {
-          "type": "string",
-          "description": "Parent SurveyProject document ID."
-        },
-        "surveyTitle": {
-          "type": "string",
-          "description": "Denormalized survey title for quick listing and export (1-80 chars)."
-        },
-        "speciesName": {
-          "type": "string",
-          "description": "Common species name observed (1-80 chars)."
-        },
-        "scientificName": {
-          "type": "string",
-          "description": "Optional scientific binomial name (0-100 chars)."
-        },
-        "taxonGroup": {
-          "type": "string",
-          "description": "Taxonomic group label (1-30 chars)."
-        },
-        "totalCount": {
-          "type": "integer",
-          "description": "Total number of observed individuals (1-100000)."
-        },
-        "primaryBehavior": {
-          "type": "string",
-          "description": "Dominant behavior observed (1-40 chars)."
-        },
-        "behaviorCounts": {
-          "type": "object",
-          "description": "Optional map from behavior name to individual count (max 20 entries)."
-        },
-        "habitat": {
-          "type": "string",
-          "description": "Primary habitat where the species was observed (1-40 chars)."
-        },
-        "microHabitat": {
-          "type": "string",
-          "description": "Optional micro-habitat detail (0-80 chars)."
-        },
-        "observedAtText": {
-          "type": "string",
-          "description": "Local observation date-time string (YYYY-MM-DD HH:mm)."
-        },
-        "weather": {
-          "type": "string",
-          "description": "Optional weather condition at observation time (0-40 chars)."
-        },
-        "latitude": {
-          "type": "string",
-          "description": "Optional latitude coordinate text (0-30 chars)."
-        },
-        "longitude": {
-          "type": "string",
-          "description": "Optional longitude coordinate text (0-30 chars)."
-        },
-        "elevationMeters": {
-          "type": "string",
-          "description": "Optional elevation in meters (0-20 chars)."
-        },
-        "notes": {
-          "type": "string",
-          "description": "Optional field notes (0-1000 chars)."
-        },
-        "photoLocalPath": {
-          "type": "string",
-          "description": "Optional device-local app-private photo file path (0-500 chars)."
-        },
-        "photoFileName": {
-          "type": "string",
-          "description": "Optional photo filename for Excel export reference (0-120 chars)."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation; immutable."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp() on every write."
-        }
+        "userId": { "type": "string" },
+        "surveyId": { "type": "string" },
+        "surveyTitle": { "type": "string" },
+        "speciesName": { "type": "string" },
+        "scientificName": { "type": "string" },
+        "taxonGroup": { "type": "string" },
+        "totalCount": { "type": "integer" },
+        "primaryBehavior": { "type": "string" },
+        "behaviorCounts": { "type": "object" },
+        "habitat": { "type": "string" },
+        "microHabitat": { "type": "string" },
+        "observedAtText": { "type": "string" },
+        "weather": { "type": "string" },
+        "latitude": { "type": "string" },
+        "longitude": { "type": "string" },
+        "elevationMeters": { "type": "string" },
+        "morphometrics": { "type": "object", "description": "Individual trait measurements (weight, body length, carapace length/width, etc.)." },
+        "observerName": { "type": "string", "description": "Observer name recorded for photo naming and collaboration." },
+        "notes": { "type": "string" },
+        "photoLocalPath": { "type": "string" },
+        "photoFileName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "surveyId",
-        "surveyTitle",
-        "speciesName",
-        "taxonGroup",
-        "totalCount",
-        "primaryBehavior",
-        "habitat",
-        "observedAtText",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "surveyId", "surveyTitle", "speciesName", "taxonGroup", "totalCount", "primaryBehavior", "habitat", "observedAtText", "createdAt", "updatedAt"]
+    },
+    "EnvironmentalRecord": {
+      "title": "EnvironmentalRecord",
+      "description": "Standalone environmental measurement record (water quality and substrate parameters) tied to a survey.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "surveyId": { "type": "string" },
+        "surveyTitle": { "type": "string" },
+        "recordedAtText": { "type": "string" },
+        "waterValues": { "type": "object" },
+        "substrateValues": { "type": "object" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "surveyId", "surveyTitle", "recordedAtText", "createdAt", "updatedAt"]
     },
     "UserPreferences": {
       "title": "UserPreferences",
-      "description": "Per-user customizable ecological terminology (behaviors, habitats, micro-habitats) and preferred analytics indices.",
+      "description": "Per-user customizable terminology, environmental metric labels, morphometrics, appearance, language, and diversity metrics.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID."
-        },
-        "customBehaviors": {
-          "type": "array",
-          "description": "Ordered list of custom behavior terms (0-40 items)."
-        },
-        "customHabitats": {
-          "type": "array",
-          "description": "Ordered list of custom habitat terms (0-40 items)."
-        },
-        "customMicroHabitats": {
-          "type": "array",
-          "description": "Ordered list of custom micro-habitat terms (0-40 items)."
-        },
-        "selectedMetrics": {
-          "type": "array",
-          "description": "Enabled diversity analysis metric IDs (0-15 items)."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation; immutable."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp() on every write."
-        }
+        "userId": { "type": "string" },
+        "customBehaviors": { "type": "array" },
+        "customHabitats": { "type": "array" },
+        "customMicroHabitats": { "type": "array" },
+        "customMorphometrics": { "type": "array" },
+        "customWaterMetrics": { "type": "array" },
+        "customSubstrateMetrics": { "type": "array" },
+        "selectedMetrics": { "type": "array" },
+        "appLanguage": { "type": "string" },
+        "bgTheme": { "type": "string" },
+        "fontScale": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "createdAt", "updatedAt"]
+    },
+    "SharedProject": {
+      "title": "SharedProject",
+      "description": "Collaborative ecological survey project shared with invited Google accounts or readable publicly by signed-in users.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "title": { "type": "string" },
+        "location": { "type": "string" },
+        "surveyDate": { "type": "string" },
+        "weather": { "type": "string" },
+        "primaryHabitat": { "type": "string" },
+        "notes": { "type": "string" },
+        "collaboratorEmails": { "type": "array" },
+        "isPublicReadable": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerName", "ownerEmail", "title", "surveyDate", "primaryHabitat", "collaboratorEmails", "isPublicReadable", "createdAt", "updatedAt"]
+    },
+    "SharedEntry": {
+      "title": "SharedEntry",
+      "description": "Collaborative observation or environmental record inside a SharedProject.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorEmail": { "type": "string" },
+        "entryType": { "type": "string" },
+        "speciesName": { "type": "string" },
+        "scientificName": { "type": "string" },
+        "taxonGroup": { "type": "string" },
+        "totalCount": { "type": "integer" },
+        "primaryBehavior": { "type": "string" },
+        "habitat": { "type": "string" },
+        "observedAtText": { "type": "string" },
+        "morphometrics": { "type": "object" },
+        "waterValues": { "type": "object" },
+        "substrateValues": { "type": "object" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "authorId", "authorName", "entryType", "observedAtText", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
-    "/users/{userId}/surveys/{surveyId}": {
-      "schema": { "$ref": "#/entities/SurveyProject" },
-      "description": "Per-user ecological survey projects and transect metadata."
-    },
-    "/users/{userId}/observations/{observationId}": {
-      "schema": { "$ref": "#/entities/Observation" },
-      "description": "Per-user ecological species observation records with behavior counts and habitats."
-    },
-    "/users/{userId}/settings/{settingId}": {
-      "schema": { "$ref": "#/entities/UserPreferences" },
-      "description": "Per-user customizable terminology and analysis preferences."
-    }
+    "/users/{userId}/surveys/{surveyId}": { "schema": { "$ref": "#/entities/SurveyProject" } },
+    "/users/{userId}/observations/{observationId}": { "schema": { "$ref": "#/entities/Observation" } },
+    "/users/{userId}/environment/{recordId}": { "schema": { "$ref": "#/entities/EnvironmentalRecord" } },
+    "/users/{userId}/settings/{settingId}": { "schema": { "$ref": "#/entities/UserPreferences" } },
+    "/sharedProjects/{projectId}": { "schema": { "$ref": "#/entities/SharedProject" } },
+    "/sharedProjects/{projectId}/entries/{entryId}": { "schema": { "$ref": "#/entities/SharedEntry" } }
   }
 }

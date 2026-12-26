@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Forest
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Place
@@ -54,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -65,6 +69,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.EcoAnalytics
 import com.example.data.EcoCatalog
+import com.example.data.EnvironmentalRecord
 import com.example.data.Observation
 import com.example.data.SurveyProject
 import com.example.ui.DataUiState
@@ -80,11 +85,14 @@ fun HubScreen(
     userEmail: String,
     surveysState: DataUiState<List<SurveyProject>>,
     observationsState: DataUiState<List<Observation>>,
+    envRecords: List<EnvironmentalRecord> = emptyList(),
     availableHabitats: List<String> = EcoCatalog.habitats,
+    availableMorphometrics: List<String> = EcoCatalog.morphometrics,
+    appLanguage: String = "zh-TW",
     isSaving: Boolean,
-    onCreateSurvey: (String, String, String, String, String, String) -> Unit,
-    onUpdateSurvey: (String, String, String, String, String, String, String) -> Unit,
-    onDeleteSurvey: (SurveyProject, List<Observation>) -> Unit,
+    onCreateSurvey: (String, String, String, String, String, String, List<String>, List<String>) -> Unit,
+    onUpdateSurvey: (String, String, String, String, String, String, String, List<String>, List<String>) -> Unit,
+    onDeleteSurvey: (SurveyProject, List<Observation>, List<EnvironmentalRecord>) -> Unit,
     onQuickLog: (String) -> Unit,
     onOpenAnalytics: (String?) -> Unit,
     onOpenSettings: () -> Unit = {},
@@ -92,6 +100,8 @@ fun HubScreen(
     showCreateDialogExternal: Boolean,
     onDismissCreateDialog: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val isEn = appLanguage == "en"
     var editingSurvey by remember { mutableStateOf<SurveyProject?>(null) }
     var deletingSurvey by remember { mutableStateOf<SurveyProject?>(null) }
     var showAccountMenu by remember { mutableStateOf(false) }
@@ -244,17 +254,20 @@ fun HubScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "你好，${userDisplayName.ifBlank { "調查員" }}",
+                                text = if (isEn) "Hello, ${userDisplayName.ifBlank { "Surveyor" }}"
+                                else "你好，${userDisplayName.ifBlank { "調查員" }}",
                                 style = MaterialTheme.typography.displaySmall,
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = if (summary.totalRecords == 0)
-                                    "建立第一個樣線專案，開始記錄今日物種"
-                                else
-                                    "累計 ${summary.speciesRichness} 種、共 ${summary.totalIndividuals} 隻/株個體記錄",
+                                text = if (summary.totalRecords == 0) {
+                                    if (isEn) "Create your first survey to start logging" else "建立第一個樣線專案，開始記錄今日物種"
+                                } else {
+                                    if (isEn) "${summary.speciesRichness} species · ${summary.totalIndividuals} individuals"
+                                    else "累計 ${summary.speciesRichness} 種、共 ${summary.totalIndividuals} 隻/株個體記錄"
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color.White.copy(alpha = 0.90f),
                             )
@@ -424,19 +437,70 @@ fun HubScreen(
                 }
             }
         }
+        // Developer Info Footer Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("developer_info_card"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (isEn) "Developer: Shih-Chun Huang (黃適群)" else "開發者：黃適群",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "mr.goodrock@gmail.com · v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_SENDTO).apply {
+                                data = Uri.parse("mailto:mr.goodrock@gmail.com")
+                                putExtra(Intent.EXTRA_SUBJECT, "生態誌 v${BuildConfig.VERSION_NAME} 意見回饋")
+                            }
+                            runCatching { context.startActivity(intent) }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("developer_contact_email_button"),
+                    ) {
+                        Icon(Icons.Outlined.Email, contentDescription = "聯絡開發者 Email", modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isEn) "Email" else "聯絡")
+                    }
+                }
+            }
+        }
     }
 
     if (showCreateDialogExternal || editingSurvey?.id == "__NEW__") {
         SurveyFormDialog(
             initialSurvey = null,
             availableHabitats = availableHabitats,
+            availableMorphometrics = availableMorphometrics,
             isSaving = isSaving,
             onDismiss = {
                 editingSurvey = null
                 onDismissCreateDialog()
             },
-            onConfirm = { title, location, date, weather, habitat, notes ->
-                onCreateSurvey(title, location, date, weather, habitat, notes)
+            onConfirm = { title, location, date, weather, habitat, notes, fields, morphs ->
+                onCreateSurvey(title, location, date, weather, habitat, notes, fields, morphs)
                 editingSurvey = null
                 onDismissCreateDialog()
             },
@@ -446,10 +510,11 @@ fun HubScreen(
         SurveyFormDialog(
             initialSurvey = target,
             availableHabitats = availableHabitats,
+            availableMorphometrics = availableMorphometrics,
             isSaving = isSaving,
             onDismiss = { editingSurvey = null },
-            onConfirm = { title, location, date, weather, habitat, notes ->
-                onUpdateSurvey(target.id, title, location, date, weather, habitat, notes)
+            onConfirm = { title, location, date, weather, habitat, notes, fields, morphs ->
+                onUpdateSurvey(target.id, title, location, date, weather, habitat, notes, fields, morphs)
                 editingSurvey = null
             },
         )
@@ -462,7 +527,7 @@ fun HubScreen(
             onDismissRequest = { deletingSurvey = null },
             title = { Text("刪除調查專案？") },
             text = {
-                Text("確定要刪除「${target.title}」嗎？這將同步移除其下的 $childCount 筆物種觀察記錄，無法復原。")
+                Text("確定要刪除「${target.title}」嗎？這將同步移除其下的 $childCount 筆物種觀察記錄與關聯環境資料，無法復原。")
             },
             dismissButton = {
                 TextButton(onClick = { deletingSurvey = null }) { Text("取消") }
@@ -470,7 +535,7 @@ fun HubScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onDeleteSurvey(target, observations)
+                        onDeleteSurvey(target, observations, envRecords)
                         deletingSurvey = null
                     },
                     colors = ButtonDefaults.buttonColors(

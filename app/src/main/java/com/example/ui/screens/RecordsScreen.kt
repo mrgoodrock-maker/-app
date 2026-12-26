@@ -337,8 +337,35 @@ fun RecordsScreen(
                     }
                 }
 
+                if (obs.morphometrics.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text("個體性質測量", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
+                            obs.morphometrics.forEach { (k, v) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(k, style = MaterialTheme.typography.bodyMedium)
+                                    Text(v, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 DetailMetaRow("所屬調查", obs.surveyTitle)
                 DetailMetaRow("觀察時間", obs.observedAtText)
+                if (obs.observerName.isNotBlank()) {
+                    DetailMetaRow("調查人", obs.observerName)
+                }
                 if (obs.latitude.isNotBlank() || obs.longitude.isNotBlank()) {
                     DetailMetaRow("座標", "${obs.latitude}, ${obs.longitude}")
                 }

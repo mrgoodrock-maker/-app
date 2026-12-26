@@ -176,6 +176,11 @@ object ExcelExporter {
                             row.add(CellValue.Text(obs.longitude))
                         }
                         ExcelColumnOption.ELEVATION -> row.add(CellValue.Text(obs.elevationMeters))
+                        ExcelColumnOption.MORPHOMETRICS -> {
+                            val morphText = obs.morphometrics.entries.joinToString("；") { "${it.key}:${it.value}" }
+                            row.add(CellValue.Text(morphText))
+                        }
+                        ExcelColumnOption.OBSERVER -> row.add(CellValue.Text(obs.observerName))
                         ExcelColumnOption.PHOTO_FILE -> row.add(CellValue.Text(obs.photoFileName))
                         ExcelColumnOption.NOTES -> row.add(CellValue.Text(obs.notes))
                     }
@@ -259,6 +264,8 @@ object ExcelExporter {
         ExcelColumnOption.WEATHER -> 10.0
         ExcelColumnOption.COORDINATES -> 20.0
         ExcelColumnOption.ELEVATION -> 10.0
+        ExcelColumnOption.MORPHOMETRICS -> 28.0
+        ExcelColumnOption.OBSERVER -> 14.0
         ExcelColumnOption.PHOTO_FILE -> 22.0
         ExcelColumnOption.NOTES -> 28.0
     }
@@ -332,6 +339,8 @@ object ExcelExporter {
                         cols.add(obs.longitude)
                     }
                     ExcelColumnOption.ELEVATION -> cols.add(obs.elevationMeters)
+                    ExcelColumnOption.MORPHOMETRICS -> cols.add(obs.morphometrics.entries.joinToString(";") { "${it.key}:${it.value}" })
+                    ExcelColumnOption.OBSERVER -> cols.add(obs.observerName)
                     ExcelColumnOption.PHOTO_FILE -> cols.add(obs.photoFileName)
                     ExcelColumnOption.NOTES -> cols.add(obs.notes)
                 }

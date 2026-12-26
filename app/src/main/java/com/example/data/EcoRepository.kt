@@ -11,8 +11,10 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
@@ -32,8 +34,14 @@ class EcoRepository(
     private fun observationsRef(uid: String) =
         db.collection("users").document(uid).collection("observations")
 
+    private fun environmentRef(uid: String) =
+        db.collection("users").document(uid).collection("environment")
+
     private fun preferencesDocRef(uid: String) =
         db.collection("users").document(uid).collection("settings").document("preferences")
+
+    private fun sharedProjectsRef() =
+        db.collection("sharedProjects")
 
     fun observePreferences(expectedUid: String): Flow<UserPreferences> = flow {
         val uid = requireUserId()
@@ -66,7 +74,13 @@ class EcoRepository(
         customBehaviors: List<String>? = null,
         customHabitats: List<String>? = null,
         customMicroHabitats: List<String>? = null,
+        customMorphometrics: List<String>? = null,
+        customWaterMetrics: List<String>? = null,
+        customSubstrateMetrics: List<String>? = null,
         selectedMetrics: List<String>? = null,
+        appLanguage: String? = null,
+        bgTheme: String? = null,
+        fontScale: String? = null,
     ): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/settings/preferences"
         return try {
@@ -87,9 +101,21 @@ class EcoRepository(
             customMicroHabitats?.let { list ->
                 cleanMap["customMicroHabitats"] = list.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(40)
             }
+            customMorphometrics?.let { list ->
+                cleanMap["customMorphometrics"] = list.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(30)
+            }
+            customWaterMetrics?.let { list ->
+                cleanMap["customWaterMetrics"] = list.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(30)
+            }
+            customSubstrateMetrics?.let { list ->
+                cleanMap["customSubstrateMetrics"] = list.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(30)
+            }
             selectedMetrics?.let { list ->
                 cleanMap["selectedMetrics"] = list.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(15)
             }
+            appLanguage?.let { cleanMap["appLanguage"] = it.trim().take(16) }
+            bgTheme?.let { cleanMap["bgTheme"] = it.trim().take(20) }
+            fontScale?.let { cleanMap["fontScale"] = it.trim().take(16) }
 
             if (existing.exists()) {
                 docRef.update(cleanMap).await()
@@ -167,6 +193,94 @@ class EcoRepository(
         )
     }
 
+    fun observeEnvironmentRecords(expectedUid: String): Flow<List<EnvironmentalRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == expectedUid) { "登入帳號已變更。" }
+        val path = "users/$uid/environment"
+        emitAll(
+            environmentRef(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        EnvironmentalRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ).sortedWith(
+                        compareByDescending<EnvironmentalRecord> { it.recordedAtText }
+                            .thenByDescending { it.createdAt?.seconds ?: 0L }
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val root = firestoreError ?: (error as? Exception)
+                    if (root != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(root, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeSharedProjects(expectedUid: String, userEmail: String): Flow<List<SharedProject>> = flow {
+        val uid = requireUserId()
+        check(uid == expectedUid) { "登入帳號已變更。" }
+        val normalizedEmail = userEmail.trim().lowercase()
+
+        val ownedFlow = sharedProjectsRef()
+            .whereEqualTo("ownerId", uid)
+            .snapshots()
+            .map { it.toObjects(SharedProject::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .catch { emit(emptyList()) }
+
+        val collabFlow = if (normalizedEmail.isNotEmpty()) {
+            sharedProjectsRef()
+                .whereArrayContains("collaboratorEmails", normalizedEmail)
+                .snapshots()
+                .map { it.toObjects(SharedProject::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { emit(emptyList()) }
+        } else {
+            flowOf(emptyList())
+        }
+
+        val publicFlow = sharedProjectsRef()
+            .whereEqualTo("isPublicReadable", true)
+            .snapshots()
+            .map { it.toObjects(SharedProject::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+            .catch { emit(emptyList()) }
+
+        emitAll(
+            combine(ownedFlow, collabFlow, publicFlow) { owned, collab, pub ->
+                (owned + collab + pub)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+            }
+        )
+    }
+
+    fun observeSharedEntries(projectId: String): Flow<List<SharedEntry>> = flow {
+        requireUserId()
+        if (projectId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            sharedProjectsRef().document(projectId).collection("entries")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        SharedEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ).sortedWith(
+                        compareByDescending<SharedEntry> { it.observedAtText }
+                            .thenByDescending { it.createdAt?.seconds ?: 0L }
+                    )
+                }
+                .catch { emit(emptyList()) }
+        )
+    }
+
     suspend fun createSurvey(
         title: String,
         location: String,
@@ -174,6 +288,8 @@ class EcoRepository(
         weather: String,
         primaryHabitat: String,
         notes: String,
+        enabledLogFields: List<String> = emptyList(),
+        enabledMorphometrics: List<String> = emptyList(),
     ): Result<String> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/surveys"
         return try {
@@ -194,6 +310,8 @@ class EcoRepository(
                 "weather" to weather.trim().take(40),
                 "primaryHabitat" to cleanHabitat,
                 "notes" to notes.trim().take(1000),
+                "enabledLogFields" to enabledLogFields.take(20),
+                "enabledMorphometrics" to enabledMorphometrics.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(30),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
@@ -215,6 +333,8 @@ class EcoRepository(
         weather: String,
         primaryHabitat: String,
         notes: String,
+        enabledLogFields: List<String> = emptyList(),
+        enabledMorphometrics: List<String> = emptyList(),
     ): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/surveys/$surveyId"
         return try {
@@ -236,6 +356,8 @@ class EcoRepository(
                     "weather" to weather.trim().take(40),
                     "primaryHabitat" to cleanHabitat,
                     "notes" to notes.trim().take(1000),
+                    "enabledLogFields" to enabledLogFields.take(20),
+                    "enabledMorphometrics" to enabledMorphometrics.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(30),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -248,16 +370,21 @@ class EcoRepository(
         }
     }
 
-    suspend fun deleteSurveyWithObservations(surveyId: String, observationIds: List<String>): Result<Unit> {
+    suspend fun deleteSurveyWithObservations(
+        surveyId: String,
+        observationIds: List<String>,
+        envRecordIds: List<String> = emptyList(),
+    ): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/surveys/$surveyId"
         return try {
             val uid = requireUserId()
             require(surveyId.isNotBlank()) { "缺少調查專案 ID。" }
             val batch = db.batch()
             observationIds.forEach { obsId ->
-                if (obsId.isNotBlank()) {
-                    batch.delete(observationsRef(uid).document(obsId))
-                }
+                if (obsId.isNotBlank()) batch.delete(observationsRef(uid).document(obsId))
+            }
+            envRecordIds.forEach { envId ->
+                if (envId.isNotBlank()) batch.delete(environmentRef(uid).document(envId))
             }
             val surveyRef = surveysRef(uid).document(surveyId)
             path = surveyRef.path
@@ -289,6 +416,8 @@ class EcoRepository(
         latitude: String,
         longitude: String,
         elevationMeters: String,
+        morphometrics: Map<String, String> = emptyMap(),
+        observerName: String = "",
         notes: String,
         photoLocalPath: String,
         photoFileName: String,
@@ -317,6 +446,12 @@ class EcoRepository(
                 .take(20)
                 .associate { it.key.trim().take(40) to it.value.toLong() }
 
+            val normalizedMorpho: Map<String, String> = morphometrics
+                .entries
+                .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+                .take(30)
+                .associate { it.key.trim().take(40) to it.value.trim().take(40) }
+
             val baseFields = mutableMapOf<String, Any>(
                 "surveyId" to surveyId,
                 "surveyTitle" to cleanSurveyTitle,
@@ -333,9 +468,11 @@ class EcoRepository(
                 "latitude" to latitude.trim().take(30),
                 "longitude" to longitude.trim().take(30),
                 "elevationMeters" to elevationMeters.trim().take(20),
+                "morphometrics" to normalizedMorpho,
+                "observerName" to observerName.trim().take(60),
                 "notes" to notes.trim().take(1000),
                 "photoLocalPath" to photoLocalPath.trim().take(500),
-                "photoFileName" to photoFileName.trim().take(120),
+                "photoFileName" to photoFileName.trim().take(160),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
 
@@ -372,6 +509,301 @@ class EcoRepository(
             val docRef = observationsRef(uid).document(observationId)
             path = docRef.path
             docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveEnvironmentRecord(
+        surveyId: String,
+        surveyTitle: String,
+        recordedAtText: String,
+        waterValues: Map<String, String>,
+        substrateValues: Map<String, String>,
+        notes: String,
+    ): Result<String> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/environment"
+        return try {
+            val uid = requireUserId()
+            require(surveyId.isNotBlank()) { "請先選擇調查專案。" }
+            val cleanWater = waterValues.filter { it.key.isNotBlank() && it.value.isNotBlank() }
+                .entries.take(30).associate { it.key.trim().take(40) to it.value.trim().take(40) }
+            val cleanSub = substrateValues.filter { it.key.isNotBlank() && it.value.isNotBlank() }
+                .entries.take(30).associate { it.key.trim().take(40) to it.value.trim().take(40) }
+            val docRef = environmentRef(uid).document()
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "surveyId" to surveyId,
+                    "surveyTitle" to surveyTitle.trim().take(80),
+                    "recordedAtText" to recordedAtText.trim().take(30),
+                    "waterValues" to cleanWater,
+                    "substrateValues" to cleanSub,
+                    "notes" to notes.trim().take(1000),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteEnvironmentRecord(recordId: String): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/environment/$recordId"
+        return try {
+            val uid = requireUserId()
+            val docRef = environmentRef(uid).document(recordId)
+            path = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishSharedProject(
+        survey: SurveyProject,
+        observations: List<Observation>,
+        envRecords: List<EnvironmentalRecord>,
+        ownerName: String,
+        ownerEmail: String,
+        collaboratorEmails: List<String>,
+        isPublicReadable: Boolean,
+    ): Result<String> {
+        var path = "sharedProjects"
+        return try {
+            val uid = requireUserId()
+            val cleanEmails = collaboratorEmails
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() && it.contains("@") }
+                .distinct()
+                .take(30)
+
+            val docRef = sharedProjectsRef().document()
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "ownerId" to uid,
+                    "ownerName" to ownerName.trim().ifBlank { "生態調查員" }.take(80),
+                    "ownerEmail" to ownerEmail.trim().lowercase().take(120),
+                    "title" to survey.title.trim().take(80),
+                    "location" to survey.location.trim().take(120),
+                    "surveyDate" to survey.surveyDate.trim().take(20),
+                    "weather" to survey.weather.trim().take(40),
+                    "primaryHabitat" to survey.primaryHabitat.trim().take(40),
+                    "notes" to survey.notes.trim().take(1000),
+                    "collaboratorEmails" to cleanEmails,
+                    "isPublicReadable" to isPublicReadable,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+
+            // Copy initial observations & environment entries in batches (cap to 200 to stay light)
+            val entriesRef = docRef.collection("entries")
+            val obsSlice = observations.filter { it.surveyId == survey.id }.take(150)
+            val envSlice = envRecords.filter { it.surveyId == survey.id }.take(50)
+            if (obsSlice.isNotEmpty() || envSlice.isNotEmpty()) {
+                val batch = db.batch()
+                obsSlice.forEach { obs ->
+                    val entryRef = entriesRef.document()
+                    batch.set(
+                        entryRef,
+                        mapOf(
+                            "projectId" to docRef.id,
+                            "authorId" to uid,
+                            "authorName" to ownerName.trim().ifBlank { "生態調查員" }.take(80),
+                            "authorEmail" to ownerEmail.trim().lowercase().take(120),
+                            "entryType" to "observation",
+                            "speciesName" to obs.speciesName.take(80),
+                            "scientificName" to obs.scientificName.take(100),
+                            "taxonGroup" to obs.taxonGroup.take(30),
+                            "totalCount" to obs.totalCount.coerceIn(0L, 100000L),
+                            "primaryBehavior" to obs.primaryBehavior.take(40),
+                            "habitat" to obs.habitat.take(40),
+                            "observedAtText" to obs.observedAtText.take(30),
+                            "morphometrics" to obs.morphometrics,
+                            "waterValues" to emptyMap<String, String>(),
+                            "substrateValues" to emptyMap<String, String>(),
+                            "notes" to obs.notes.take(1000),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
+                envSlice.forEach { env ->
+                    val entryRef = entriesRef.document()
+                    batch.set(
+                        entryRef,
+                        mapOf(
+                            "projectId" to docRef.id,
+                            "authorId" to uid,
+                            "authorName" to ownerName.trim().ifBlank { "生態調查員" }.take(80),
+                            "authorEmail" to ownerEmail.trim().lowercase().take(120),
+                            "entryType" to "environment",
+                            "speciesName" to "",
+                            "scientificName" to "",
+                            "taxonGroup" to "",
+                            "totalCount" to 0L,
+                            "primaryBehavior" to "",
+                            "habitat" to "",
+                            "observedAtText" to env.recordedAtText.take(30),
+                            "morphometrics" to emptyMap<String, String>(),
+                            "waterValues" to env.waterValues,
+                            "substrateValues" to env.substrateValues,
+                            "notes" to env.notes.take(1000),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSharedProjectCollaborators(
+        projectId: String,
+        collaboratorEmails: List<String>,
+        isPublicReadable: Boolean,
+    ): Result<Unit> {
+        val path = "sharedProjects/$projectId"
+        return try {
+            requireUserId()
+            val cleanEmails = collaboratorEmails
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() && it.contains("@") }
+                .distinct()
+                .take(30)
+            sharedProjectsRef().document(projectId).update(
+                mapOf(
+                    "collaboratorEmails" to cleanEmails,
+                    "isPublicReadable" to isPublicReadable,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSharedProjectNotes(
+        projectId: String,
+        title: String,
+        location: String,
+        notes: String,
+    ): Result<Unit> {
+        val path = "sharedProjects/$projectId"
+        return try {
+            requireUserId()
+            sharedProjectsRef().document(projectId).update(
+                mapOf(
+                    "title" to title.trim().take(80),
+                    "location" to location.trim().take(120),
+                    "notes" to notes.trim().take(1000),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addSharedEntry(
+        projectId: String,
+        authorName: String,
+        authorEmail: String,
+        entryType: String,
+        speciesName: String,
+        scientificName: String,
+        taxonGroup: String,
+        totalCount: Int,
+        primaryBehavior: String,
+        habitat: String,
+        observedAtText: String,
+        notes: String,
+    ): Result<String> {
+        val path = "sharedProjects/$projectId/entries"
+        return try {
+            val uid = requireUserId()
+            val entryRef = sharedProjectsRef().document(projectId).collection("entries").document()
+            entryRef.set(
+                mapOf(
+                    "projectId" to projectId,
+                    "authorId" to uid,
+                    "authorName" to authorName.trim().ifBlank { "生態調查員" }.take(80),
+                    "authorEmail" to authorEmail.trim().lowercase().take(120),
+                    "entryType" to entryType,
+                    "speciesName" to speciesName.trim().take(80),
+                    "scientificName" to scientificName.trim().take(100),
+                    "taxonGroup" to taxonGroup.trim().take(30),
+                    "totalCount" to totalCount.coerceIn(0, 100000).toLong(),
+                    "primaryBehavior" to primaryBehavior.trim().take(40),
+                    "habitat" to habitat.trim().take(40),
+                    "observedAtText" to observedAtText.trim().take(30),
+                    "morphometrics" to emptyMap<String, String>(),
+                    "waterValues" to emptyMap<String, String>(),
+                    "substrateValues" to emptyMap<String, String>(),
+                    "notes" to notes.trim().take(1000),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(entryRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSharedProject(projectId: String): Result<Unit> {
+        val path = "sharedProjects/$projectId"
+        return try {
+            requireUserId()
+            sharedProjectsRef().document(projectId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSharedEntry(projectId: String, entryId: String): Result<Unit> {
+        val path = "sharedProjects/$projectId/entries/$entryId"
+        return try {
+            requireUserId()
+            sharedProjectsRef().document(projectId).collection("entries").document(entryId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

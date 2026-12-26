@@ -227,3 +227,112 @@ test("Owner can manage custom terminology and metric preferences; cross-user and
     updatedAt: new Date(Date.now() - 500),
   }));
 });
+
+test("Owner can manage environmental records and new appearance/metric preferences", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const surveys = aliceDb.collection("users").doc(ALICE_UID).collection("surveys");
+  const envCol = aliceDb.collection("users").doc(ALICE_UID).collection("environment");
+  const prefsRef = aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("preferences");
+  const now = new Date(Date.now() - 3000);
+
+  await assertSucceeds(surveys.doc("survey_env").set({
+    ...validSurvey(ALICE_UID, now),
+    enabledLogFields: ["TAXON_SPECIES", "COUNT", "MORPHOMETRICS"],
+    enabledMorphometrics: ["重量(g)", "甲長(mm)"],
+  }));
+
+  await assertSucceeds(envCol.doc("env_1").set({
+    userId: ALICE_UID,
+    surveyId: "survey_env",
+    surveyTitle: "陽明山二子坪春季樣線調查",
+    recordedAtText: "2026-12-26 08:30",
+    waterValues: { "水溫(°C)": "18.5", "pH": "7.2" },
+    substrateValues: { "礫石(%)": "60", "沙質(%)": "40" },
+    notes: "水色清澈",
+    createdAt: now,
+    updatedAt: now,
+  }));
+  await assertSucceeds(envCol.get());
+
+  await assertSucceeds(prefsRef.set({
+    userId: ALICE_UID,
+    customMorphometrics: ["重量(g)", "甲長(mm)", "甲寬(mm)"],
+    customWaterMetrics: ["水溫(°C)", "pH", "溶氧量 DO(mg/L)"],
+    customSubstrateMetrics: ["礫石(%)", "泥質(%)"],
+    appLanguage: "zh-TW",
+    bgTheme: "moss",
+    fontScale: "large",
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("environment").get());
+});
+
+test("Shared projects allow owner and verified collaborators to collaborate while blocking strangers", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_789", { email: "charlie@example.com", email_verified: true }).firestore();
+  const now = new Date(Date.now() - 3000);
+
+  const projRef = aliceDb.collection("sharedProjects").doc("shared_1");
+  await assertSucceeds(projRef.set({
+    ownerId: ALICE_UID,
+    ownerName: "Alice",
+    ownerEmail: "alice@example.com",
+    title: "共同調查樣區",
+    location: "烏來溪流",
+    surveyDate: "2026-12-26",
+    weather: "晴",
+    primaryHabitat: "溪流/河岸",
+    notes: "協作調查專案",
+    collaboratorEmails: ["bob@example.com"],
+    isPublicReadable: false,
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  // Bob (invited collaborator) can read, edit notes, and add entries
+  const bobProj = bobDb.collection("sharedProjects").doc("shared_1");
+  await assertSucceeds(bobProj.get());
+  await assertSucceeds(bobProj.update({
+    notes: "Bob 更新調查備註",
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+  // Bob cannot modify collaboratorEmails (owner-only)
+  await assertFails(bobProj.update({
+    collaboratorEmails: ["bob@example.com", "charlie@example.com"],
+    updatedAt: new Date(Date.now() - 500),
+  }));
+  // Bob can add collaborative entry
+  await assertSucceeds(bobProj.collection("entries").doc("entry_bob").set({
+    projectId: "shared_1",
+    authorId: BOB_UID,
+    authorName: "Bob",
+    authorEmail: "bob@example.com",
+    entryType: "observation",
+    speciesName: "翠鳥",
+    scientificName: "Alcedo atthis",
+    taxonGroup: "鳥類",
+    totalCount: 2,
+    primaryBehavior: "覓食",
+    habitat: "溪流/河岸",
+    observedAtText: "2026-12-26 09:10",
+    morphometrics: { "體長(cm)": "16" },
+    waterValues: {},
+    substrateValues: {},
+    notes: "溪邊捕魚",
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  // Stranger Charlie cannot read or write non-public project
+  await assertFails(charlieDb.collection("sharedProjects").doc("shared_1").get());
+  await assertFails(charlieDb.collection("sharedProjects").doc("shared_1").collection("entries").get());
+  // Collaborator cannot delete project
+  await assertFails(bobProj.delete());
+  // Owner can delete project
+  await assertSucceeds(projRef.delete());
+});
+

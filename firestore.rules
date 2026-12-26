@@ -30,6 +30,49 @@ service cloud.firestore {
       return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
     }
 
+    function isValidOptionalStringList(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (
+        data[key] is list &&
+        data[key].size() <= maxLen &&
+        (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
+    function isValidOptionalMap(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (
+        data[key] is map && data[key].size() <= maxLen
+      );
+    }
+
+    function verifiedEmail() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isSharedOwner(data) {
+      return isSignedIn() && data.ownerId == request.auth.uid;
+    }
+
+    function isSharedCollaborator(data) {
+      return isSignedIn() &&
+        verifiedEmail() != '' &&
+        data.collaboratorEmails is list &&
+        verifiedEmail() in data.collaboratorEmails;
+    }
+
+    function isSharedReader(data) {
+      return isSharedOwner(data) ||
+        isSharedCollaborator(data) ||
+        (isSignedIn() && data.isPublicReadable == true);
+    }
+
+    function isSharedWriter(data) {
+      return isSharedOwner(data) || isSharedCollaborator(data);
+    }
+
     function isValidSurvey(data, userId) {
       return data.userId is string && data.userId == userId &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
@@ -38,6 +81,8 @@ service cloud.firestore {
         isValidOptionalString(data, 'weather', 40) &&
         data.primaryHabitat is string && data.primaryHabitat.size() >= 1 && data.primaryHabitat.size() <= 40 &&
         isValidOptionalString(data, 'notes', 1000) &&
+        isValidOptionalStringList(data, 'enabledLogFields', 20) &&
+        isValidOptionalStringList(data, 'enabledMorphometrics', 30) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -51,7 +96,7 @@ service cloud.firestore {
         data.taxonGroup is string && data.taxonGroup.size() >= 1 && data.taxonGroup.size() <= 30 &&
         data.totalCount is int && data.totalCount >= 1 && data.totalCount <= 100000 &&
         data.primaryBehavior is string && data.primaryBehavior.size() >= 1 && data.primaryBehavior.size() <= 40 &&
-        (!('behaviorCounts' in data) || data.behaviorCounts == null || (data.behaviorCounts is map && data.behaviorCounts.size() <= 20)) &&
+        isValidOptionalMap(data, 'behaviorCounts', 20) &&
         data.habitat is string && data.habitat.size() >= 1 && data.habitat.size() <= 40 &&
         isValidOptionalString(data, 'microHabitat', 80) &&
         data.observedAtText is string && data.observedAtText.size() >= 1 && data.observedAtText.size() <= 30 &&
@@ -59,9 +104,76 @@ service cloud.firestore {
         isValidOptionalString(data, 'latitude', 30) &&
         isValidOptionalString(data, 'longitude', 30) &&
         isValidOptionalString(data, 'elevationMeters', 20) &&
+        isValidOptionalMap(data, 'morphometrics', 30) &&
+        isValidOptionalString(data, 'observerName', 60) &&
         isValidOptionalString(data, 'notes', 1000) &&
         isValidOptionalString(data, 'photoLocalPath', 500) &&
-        isValidOptionalString(data, 'photoFileName', 120) &&
+        isValidOptionalString(data, 'photoFileName', 160) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEnvironmentRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidId(data.surveyId) &&
+        data.surveyTitle is string && data.surveyTitle.size() >= 1 && data.surveyTitle.size() <= 80 &&
+        data.recordedAtText is string && data.recordedAtText.size() >= 1 && data.recordedAtText.size() <= 30 &&
+        isValidOptionalMap(data, 'waterValues', 30) &&
+        isValidOptionalMap(data, 'substrateValues', 30) &&
+        isValidOptionalString(data, 'notes', 1000) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPreferences(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidOptionalStringList(data, 'customBehaviors', 40) &&
+        isValidOptionalStringList(data, 'customHabitats', 40) &&
+        isValidOptionalStringList(data, 'customMicroHabitats', 40) &&
+        isValidOptionalStringList(data, 'customMorphometrics', 30) &&
+        isValidOptionalStringList(data, 'customWaterMetrics', 30) &&
+        isValidOptionalStringList(data, 'customSubstrateMetrics', 30) &&
+        isValidOptionalStringList(data, 'selectedMetrics', 15) &&
+        isValidOptionalString(data, 'appLanguage', 16) &&
+        isValidOptionalString(data, 'bgTheme', 20) &&
+        isValidOptionalString(data, 'fontScale', 16) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSharedProject(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+        data.ownerEmail is string && data.ownerEmail.size() <= 120 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        isValidOptionalString(data, 'location', 120) &&
+        data.surveyDate is string && data.surveyDate.size() >= 1 && data.surveyDate.size() <= 20 &&
+        isValidOptionalString(data, 'weather', 40) &&
+        data.primaryHabitat is string && data.primaryHabitat.size() >= 1 && data.primaryHabitat.size() <= 40 &&
+        isValidOptionalString(data, 'notes', 1000) &&
+        data.collaboratorEmails is list && data.collaboratorEmails.size() <= 30 &&
+        data.isPublicReadable is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSharedEntry(data, projectId) {
+      return data.projectId is string && data.projectId == projectId &&
+        data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        isValidOptionalString(data, 'authorEmail', 120) &&
+        data.entryType is string && data.entryType in ['observation', 'environment'] &&
+        isValidOptionalString(data, 'speciesName', 80) &&
+        isValidOptionalString(data, 'scientificName', 100) &&
+        isValidOptionalString(data, 'taxonGroup', 30) &&
+        (!('totalCount' in data) || data.totalCount == null || (data.totalCount is int && data.totalCount >= 0 && data.totalCount <= 100000)) &&
+        isValidOptionalString(data, 'primaryBehavior', 40) &&
+        isValidOptionalString(data, 'habitat', 40) &&
+        data.observedAtText is string && data.observedAtText.size() >= 1 && data.observedAtText.size() <= 30 &&
+        isValidOptionalMap(data, 'morphometrics', 30) &&
+        isValidOptionalMap(data, 'waterValues', 30) &&
+        isValidOptionalMap(data, 'substrateValues', 30) &&
+        isValidOptionalString(data, 'notes', 1000) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -73,7 +185,10 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
         isValidId(surveyId) &&
         incoming().keys().hasAll(['userId', 'title', 'surveyDate', 'primaryHabitat', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'title', 'location', 'surveyDate', 'weather', 'primaryHabitat', 'notes', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'title', 'location', 'surveyDate', 'weather', 'primaryHabitat',
+          'notes', 'enabledLogFields', 'enabledMorphometrics', 'createdAt', 'updatedAt'
+        ]) &&
         isValidSurvey(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -82,7 +197,8 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'location', 'surveyDate', 'weather', 'primaryHabitat', 'notes', 'updatedAt'
+          'title', 'location', 'surveyDate', 'weather', 'primaryHabitat',
+          'notes', 'enabledLogFields', 'enabledMorphometrics', 'updatedAt'
         ]);
 
       allow delete: if isOwner(userId) && isValidId(surveyId);
@@ -102,7 +218,8 @@ service cloud.firestore {
           'userId', 'surveyId', 'surveyTitle', 'speciesName', 'scientificName',
           'taxonGroup', 'totalCount', 'primaryBehavior', 'behaviorCounts', 'habitat',
           'microHabitat', 'observedAtText', 'weather', 'latitude', 'longitude',
-          'elevationMeters', 'notes', 'photoLocalPath', 'photoFileName', 'createdAt', 'updatedAt'
+          'elevationMeters', 'morphometrics', 'observerName', 'notes',
+          'photoLocalPath', 'photoFileName', 'createdAt', 'updatedAt'
         ]) &&
         isValidObservation(incoming(), userId) &&
         exists(/databases/$(database)/documents/users/$(userId)/surveys/$(incoming().surveyId));
@@ -116,29 +233,41 @@ service cloud.firestore {
           'surveyId', 'surveyTitle', 'speciesName', 'scientificName', 'taxonGroup',
           'totalCount', 'primaryBehavior', 'behaviorCounts', 'habitat', 'microHabitat',
           'observedAtText', 'weather', 'latitude', 'longitude', 'elevationMeters',
-          'notes', 'photoLocalPath', 'photoFileName', 'updatedAt'
+          'morphometrics', 'observerName', 'notes', 'photoLocalPath', 'photoFileName', 'updatedAt'
         ]) &&
         exists(/databases/$(database)/documents/users/$(userId)/surveys/$(incoming().surveyId));
 
       allow delete: if isOwner(userId) && isValidId(observationId);
     }
 
-    function isValidOptionalStringList(data, key, maxLen) {
-      return !(key in data) || data[key] == null || (
-        data[key] is list &&
-        data[key].size() <= maxLen &&
-        (data[key].size() == 0 || data[key][0] is string)
-      );
-    }
+    match /users/{userId}/environment/{recordId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(recordId);
 
-    function isValidPreferences(data, userId) {
-      return data.userId is string && data.userId == userId &&
-        isValidOptionalStringList(data, 'customBehaviors', 40) &&
-        isValidOptionalStringList(data, 'customHabitats', 40) &&
-        isValidOptionalStringList(data, 'customMicroHabitats', 40) &&
-        isValidOptionalStringList(data, 'selectedMetrics', 15) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
+      allow create: if isOwner(userId) &&
+        isValidId(recordId) &&
+        incoming().keys().hasAll([
+          'userId', 'surveyId', 'surveyTitle', 'recordedAtText', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'surveyId', 'surveyTitle', 'recordedAtText',
+          'waterValues', 'substrateValues', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidEnvironmentRecord(incoming(), userId) &&
+        exists(/databases/$(database)/documents/users/$(userId)/surveys/$(incoming().surveyId));
+
+      allow update: if isOwner(userId) &&
+        isValidId(recordId) &&
+        isValidEnvironmentRecord(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'surveyId', 'surveyTitle', 'recordedAtText', 'waterValues',
+          'substrateValues', 'notes', 'updatedAt'
+        ]) &&
+        exists(/databases/$(database)/documents/users/$(userId)/surveys/$(incoming().surveyId));
+
+      allow delete: if isOwner(userId) && isValidId(recordId);
     }
 
     match /users/{userId}/settings/{settingId} {
@@ -150,7 +279,9 @@ service cloud.firestore {
         incoming().keys().hasAll(['userId', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly([
           'userId', 'customBehaviors', 'customHabitats', 'customMicroHabitats',
-          'selectedMetrics', 'createdAt', 'updatedAt'
+          'customMorphometrics', 'customWaterMetrics', 'customSubstrateMetrics',
+          'selectedMetrics', 'appLanguage', 'bgTheme', 'fontScale',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidPreferences(incoming(), userId);
 
@@ -161,10 +292,88 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'customBehaviors', 'customHabitats', 'customMicroHabitats',
-          'selectedMetrics', 'updatedAt'
+          'customMorphometrics', 'customWaterMetrics', 'customSubstrateMetrics',
+          'selectedMetrics', 'appLanguage', 'bgTheme', 'fontScale', 'updatedAt'
         ]);
 
       allow delete: if isOwner(userId) && isValidId(settingId);
+    }
+
+    // Shared Collaborative Platform
+    match /sharedProjects/{projectId} {
+      allow read: if isSharedReader(resource.data);
+
+      allow create: if isSignedIn() &&
+        isValidId(projectId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().keys().hasAll([
+          'ownerId', 'ownerName', 'ownerEmail', 'title', 'surveyDate',
+          'primaryHabitat', 'collaboratorEmails', 'isPublicReadable', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'ownerName', 'ownerEmail', 'title', 'location', 'surveyDate',
+          'weather', 'primaryHabitat', 'notes', 'collaboratorEmails', 'isPublicReadable',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidSharedProject(incoming());
+
+      allow update: if isValidId(projectId) &&
+        isValidSharedProject(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().ownerEmail == existing().ownerEmail &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (isSharedOwner(existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerName', 'title', 'location', 'surveyDate', 'weather',
+              'primaryHabitat', 'notes', 'collaboratorEmails', 'isPublicReadable', 'updatedAt'
+            ])
+          ) ||
+          (isSharedCollaborator(existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'location', 'surveyDate', 'weather', 'primaryHabitat', 'notes', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSharedOwner(existing()) && isValidId(projectId);
+
+      match /entries/{entryId} {
+        allow read: if isSharedReader(
+          get(/databases/$(database)/documents/sharedProjects/$(projectId)).data
+        );
+
+        allow create: if isValidId(entryId) &&
+          isSharedWriter(get(/databases/$(database)/documents/sharedProjects/$(projectId)).data) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().keys().hasAll([
+            'projectId', 'authorId', 'authorName', 'entryType', 'observedAtText', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'projectId', 'authorId', 'authorName', 'authorEmail', 'entryType',
+            'speciesName', 'scientificName', 'taxonGroup', 'totalCount', 'primaryBehavior',
+            'habitat', 'observedAtText', 'morphometrics', 'waterValues', 'substrateValues',
+            'notes', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidSharedEntry(incoming(), projectId);
+
+        allow update: if isValidId(entryId) &&
+          isSharedWriter(get(/databases/$(database)/documents/sharedProjects/$(projectId)).data) &&
+          incoming().projectId == existing().projectId &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidSharedEntry(incoming(), projectId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'speciesName', 'scientificName', 'taxonGroup', 'totalCount', 'primaryBehavior',
+            'habitat', 'observedAtText', 'morphometrics', 'waterValues', 'substrateValues',
+            'notes', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(entryId) && (
+          isSharedOwner(get(/databases/$(database)/documents/sharedProjects/$(projectId)).data) ||
+          (isSignedIn() && existing().authorId == request.auth.uid)
+        );
+      }
     }
   }
 }

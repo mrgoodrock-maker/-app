@@ -17,9 +17,51 @@ data class SurveyProject(
     val weather: String = "",
     val primaryHabitat: String = "",
     val notes: String = "",
+    val enabledLogFields: List<String> = emptyList(),
+    val enabledMorphometrics: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-)
+) {
+    fun effectiveLogFields(): Set<QuickLogField> {
+        val parsed = enabledLogFields.mapNotNull { key ->
+            QuickLogField.entries.firstOrNull { it.name == key }
+        }.toSet()
+        return parsed.ifEmpty { QuickLogField.defaultSelection }
+    }
+
+    fun effectiveMorphometrics(globalDefaults: List<String>): List<String> =
+        enabledMorphometrics.filter { it.isNotBlank() }.ifEmpty { globalDefaults }
+}
+
+enum class QuickLogField(val label: String, val labelEn: String) {
+    TAXON_SPECIES("物種與分類", "Species & Taxon"),
+    COUNT("觀察個體數量", "Count"),
+    BEHAVIOR("個體行為統計", "Behaviors"),
+    HABITAT("棲地環境", "Habitat"),
+    MICRO_HABITAT("微棲地細節", "Micro-habitat"),
+    MORPHOMETRICS("性質測量（重量/體長/甲長寬）", "Morphometrics"),
+    PHOTO("現場照片附件", "Photos"),
+    TIME_WEATHER("時間與天氣", "Time & Weather"),
+    COORDINATES("座標與海拔", "Coords & Elev."),
+    NOTES("觀察備註", "Notes");
+
+    fun displayLabel(lang: String): String = if (lang == "en") labelEn else label
+
+    companion object {
+        val defaultSelection: Set<QuickLogField> = setOf(
+            TAXON_SPECIES,
+            COUNT,
+            BEHAVIOR,
+            HABITAT,
+            MICRO_HABITAT,
+            MORPHOMETRICS,
+            PHOTO,
+            TIME_WEATHER,
+            COORDINATES,
+            NOTES,
+        )
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -41,16 +83,14 @@ data class Observation(
     val latitude: String = "",
     val longitude: String = "",
     val elevationMeters: String = "",
+    val morphometrics: Map<String, String> = emptyMap(),
+    val observerName: String = "",
     val notes: String = "",
     val photoLocalPath: String = "",
     val photoFileName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
-    /**
-     * Resolves individual behavior counts cleanly. If detailed counts are absent,
-     * attributes [totalCount] to [primaryBehavior].
-     */
     fun resolvedBehaviorCounts(): Map<String, Long> {
         val cleaned = behaviorCounts.filter { it.key.isNotBlank() && it.value > 0L }
         return if (cleaned.isNotEmpty()) cleaned else {
@@ -58,7 +98,84 @@ data class Observation(
             mapOf(fallback to totalCount.coerceAtLeast(1L))
         }
     }
+
+    /**
+     * Generates a standardized photo filename containing species, scientific name,
+     * taxon group, capture time, and observer name.
+     */
+    fun standardizedPhotoName(fallbackObserver: String = ""): String {
+        fun clean(raw: String, maxLen: Int = 24): String =
+            raw.trim()
+                .replace(Regex("[\\\\/:*?\"<>|\\s,]+"), "_")
+                .trim('_')
+                .take(maxLen)
+
+        val sp = clean(speciesName).ifEmpty { "未命名" }
+        val sci = clean(scientificName, 28)
+        val tax = clean(taxonGroup, 12)
+        val time = clean(observedAtText.replace(":", "").replace("-", ""), 16).ifEmpty { "時間未知" }
+        val obs = clean(observerName.ifBlank { fallbackObserver }, 16).ifEmpty { "調查員" }
+        return listOf(sp, sci, tax, time, obs).filter { it.isNotEmpty() }.joinToString("_") + ".jpg"
+    }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class EnvironmentalRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val surveyId: String = "",
+    val surveyTitle: String = "",
+    val recordedAtText: String = "",
+    val waterValues: Map<String, String> = emptyMap(),
+    val substrateValues: Map<String, String> = emptyMap(),
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SharedProject(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val ownerName: String = "",
+    val ownerEmail: String = "",
+    val title: String = "",
+    val location: String = "",
+    val surveyDate: String = "",
+    val weather: String = "",
+    val primaryHabitat: String = "",
+    val notes: String = "",
+    val collaboratorEmails: List<String> = emptyList(),
+    val isPublicReadable: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SharedEntry(
+    @DocumentId val id: String = "",
+    val projectId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorEmail: String = "",
+    val entryType: String = "observation", // "observation" or "environment"
+    val speciesName: String = "",
+    val scientificName: String = "",
+    val taxonGroup: String = "",
+    val totalCount: Long = 1L,
+    val primaryBehavior: String = "",
+    val habitat: String = "",
+    val observedAtText: String = "",
+    val morphometrics: Map<String, String> = emptyMap(),
+    val waterValues: Map<String, String> = emptyMap(),
+    val substrateValues: Map<String, String> = emptyMap(),
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -68,7 +185,13 @@ data class UserPreferences(
     val customBehaviors: List<String> = emptyList(),
     val customHabitats: List<String> = emptyList(),
     val customMicroHabitats: List<String> = emptyList(),
+    val customMorphometrics: List<String> = emptyList(),
+    val customWaterMetrics: List<String> = emptyList(),
+    val customSubstrateMetrics: List<String> = emptyList(),
     val selectedMetrics: List<String> = emptyList(),
+    val appLanguage: String = "zh-TW",
+    val bgTheme: String = "linen",
+    val fontScale: String = "normal",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -81,12 +204,38 @@ data class UserPreferences(
     fun effectiveMicroHabitats(): List<String> =
         customMicroHabitats.filter { it.isNotBlank() }.ifEmpty { EcoCatalog.microHabitats }
 
+    fun effectiveMorphometrics(): List<String> =
+        customMorphometrics.filter { it.isNotBlank() }.ifEmpty { EcoCatalog.morphometrics }
+
+    fun effectiveWaterMetrics(): List<String> =
+        customWaterMetrics.filter { it.isNotBlank() }.ifEmpty { EcoCatalog.waterMetrics }
+
+    fun effectiveSubstrateMetrics(): List<String> =
+        customSubstrateMetrics.filter { it.isNotBlank() }.ifEmpty { EcoCatalog.substrateMetrics }
+
     fun effectiveSelectedMetrics(): Set<DiversityMetric> {
         val parsed = selectedMetrics.mapNotNull { id ->
             DiversityMetric.entries.firstOrNull { it.name == id }
         }.toSet()
         return parsed.ifEmpty { DiversityMetric.defaultSelection }
     }
+
+    fun effectiveFontScaleFloat(): Float = when (fontScale) {
+        "small" -> 0.90f
+        "large" -> 1.14f
+        "xlarge" -> 1.28f
+        else -> 1.0f
+    }
+}
+
+enum class AppBgTheme(val key: String, val labelZh: String, val labelEn: String) {
+    LINEN("linen", "宣紙米白（預設）", "Archival Linen"),
+    MOSS("moss", "霧林淺綠", "Mist Moss"),
+    SKY("sky", "溪畔晴藍", "Creek Sky"),
+    SAND("sand", "暖沙大地", "Warm Sand"),
+    DARK("dark", "夜間深林", "Canopy Dark");
+
+    fun label(lang: String): String = if (lang == "en") labelEn else labelZh
 }
 
 enum class DiversityMetric(val label: String, val symbol: String, val description: String) {
@@ -134,6 +283,8 @@ enum class ExcelColumnOption(val label: String) {
     WEATHER("天氣"),
     COORDINATES("經緯度座標"),
     ELEVATION("海拔(m)"),
+    MORPHOMETRICS("性質測量"),
+    OBSERVER("調查人"),
     PHOTO_FILE("照片檔名"),
     NOTES("備註"),
 }
@@ -148,11 +299,25 @@ data class ChangelogEntry(
     val version: String,
     val date: String,
     val summary: String,
-    val items: List<Pair<String, String>>, // Pair<Tag ("新增"/"優化"/"修復"), Description>
+    val items: List<Pair<String, String>>,
 )
 
 object EcoChangelog {
     val entries = listOf(
+        ChangelogEntry(
+            version = "v1.2.0",
+            date = "2026-12-26",
+            summary = "全面升級為專業田野調查平台：TaiCOL 查詢、環境水質底質、照片庫與共享協作",
+            items = listOf(
+                "新增" to "各調查專案可自訂快速記錄欄位與個體性質測量（重量、體長、甲長、甲寬等）",
+                "新增" to "整合臺灣物種名錄（TaiCOL / TBN）快速帶入與專屬物種資訊查詢頁",
+                "新增" to "「環境資料」獨立記錄分頁（水質／底質），項目名稱與數量皆可於設定中自訂",
+                "新增" to "照片資料庫：依地點、類群、物種分資料夾，支援標準化檔名與匯出至 Google 雲端硬碟",
+                "新增" to "共享資料平台：可分享專案給指定 Email 協作者或公開檢視並共同編輯",
+                "新增" to "設定分頁重構為分頁式／折疊式介面，新增語言（繁中／English）、背景主題色與文字大小",
+                "新增" to "首頁加入開發者資訊（黃適群 / mr.goodrock@gmail.com）與動態自然背景登入頁",
+            ),
+        ),
         ChangelogEntry(
             version = "v1.1.0",
             date = "2026-12-26",
@@ -162,8 +327,7 @@ object EcoChangelog {
                 "新增" to "物種稀釋曲線（Rarefaction Curve）視覺化圖表與預期物種數 E[Sₙ] 運算",
                 "新增" to "「設定」分頁：支援自訂行為、棲地與微棲地名詞並同步保存至雲端帳號",
                 "新增" to "Excel（.xlsx）匯出支援自由勾選工作表、多樣性指數與原始記錄欄位",
-                "新增" to "內建版本更新日誌，方便掌握每次版本演進",
-                "新增" to "「設定」頁新增 GitHub Releases 檢查更新按鈕，可直接開啟新版 APK 下載頁",
+                "新增" to "內建版本更新日誌與 GitHub Releases 檢查更新功能",
                 "優化" to "新增記錄與調查對話框即時套用使用者自訂名詞",
             ),
         ),
@@ -186,6 +350,10 @@ data class SpeciesPreset(
     val commonName: String,
     val scientificName: String,
     val taxonGroup: String,
+    val taicolId: String = "",
+    val family: String = "",
+    val endemism: String = "",
+    val protectedStatus: String = "",
 )
 
 object EcoCatalog {
@@ -195,6 +363,8 @@ object EcoCatalog {
         "兩棲爬蟲",
         "昆蟲",
         "魚類",
+        "甲殼類",
+        "軟體動物",
         "植物",
         "無脊椎",
         "其他",
@@ -238,6 +408,31 @@ object EcoCatalog {
         "電線/人工物",
     )
 
+    val morphometrics = listOf(
+        "重量(g)",
+        "體長(cm)",
+        "甲長(mm)",
+        "甲寬(mm)",
+    )
+
+    val waterMetrics = listOf(
+        "水溫(°C)",
+        "pH",
+        "溶氧量 DO(mg/L)",
+        "導電度(µS/cm)",
+        "濁度(NTU)",
+        "鹽度(‰)",
+    )
+
+    val substrateMetrics = listOf(
+        "巨石(%)",
+        "礫石(%)",
+        "沙質(%)",
+        "泥質(%)",
+        "枯落物(%)",
+        "水草覆蓋(%)",
+    )
+
     val weathers = listOf(
         "晴",
         "多雲",
@@ -246,26 +441,37 @@ object EcoCatalog {
         "霧",
     )
 
+    // Expanded TaiCOL-referenced Taiwan common species for instant offline quick-fill
     val commonSpecies = listOf(
-        SpeciesPreset("台灣藍鵲", "Urocissa caerulea", "鳥類"),
-        SpeciesPreset("白頭翁", "Pycnonotus sinensis", "鳥類"),
-        SpeciesPreset("綠繡眼", "Zosterops simplex", "鳥類"),
-        SpeciesPreset("五色鳥", "Psilopogon nuchalis", "鳥類"),
-        SpeciesPreset("紅嘴黑鵯", "Hypsipetes leucocephalus", "鳥類"),
-        SpeciesPreset("大冠鷲", "Spilornis cheela", "鳥類"),
-        SpeciesPreset("小白鷺", "Egretta garzetta", "鳥類"),
-        SpeciesPreset("夜鷺", "Nycticorax nycticorax", "鳥類"),
-        SpeciesPreset("翠鳥", "Alcedo atthis", "鳥類"),
-        SpeciesPreset("樹鵲", "Dendrocitta formosae", "鳥類"),
-        SpeciesPreset("台灣獼猴", "Macaca cyclopis", "哺乳類"),
-        SpeciesPreset("赤腹松鼠", "Callosciurus erythraeus", "哺乳類"),
-        SpeciesPreset("山羌", "Muntiacus reevesi", "哺乳類"),
-        SpeciesPreset("斯文豪氏攀蜥", "Diploderma swinhonis", "兩棲爬蟲"),
-        SpeciesPreset("臺北樹蛙", "Zhangixalus taipeianus", "兩棲爬蟲"),
-        SpeciesPreset("莫氏樹蛙", "Zhangixalus moltrechti", "兩棲爬蟲"),
-        SpeciesPreset("青帶鳳蝶", "Graphium sarpedon", "昆蟲"),
-        SpeciesPreset("大鳳蝶", "Papilio memnon", "昆蟲"),
-        SpeciesPreset("杜虹花", "Callicarpa formosana", "植物"),
-        SpeciesPreset("筆筒樹", "Sphaeropteris lepifera", "植物"),
+        SpeciesPreset("台灣藍鵲", "Urocissa caerulea", "鳥類", "t0039990", "Corvidae", "台灣特有", "珍貴稀有保育類"),
+        SpeciesPreset("白頭翁", "Pycnonotus sinensis", "鳥類", "t0040100", "Pycnonotidae", "原生", ""),
+        SpeciesPreset("綠繡眼", "Zosterops simplex", "鳥類", "t0040221", "Zosteropidae", "原生", ""),
+        SpeciesPreset("五色鳥", "Psilopogon nuchalis", "鳥類", "t0039512", "Megalaimidae", "台灣特有", ""),
+        SpeciesPreset("紅嘴黑鵯", "Hypsipetes leucocephalus", "鳥類", "t0040118", "Pycnonotidae", "原生", ""),
+        SpeciesPreset("大冠鷲", "Spilornis cheela", "鳥類", "t0038642", "Accipitridae", "原生", "珍貴稀有保育類"),
+        SpeciesPreset("小白鷺", "Egretta garzetta", "鳥類", "t0038495", "Ardeidae", "原生", ""),
+        SpeciesPreset("夜鷺", "Nycticorax nycticorax", "鳥類", "t0038509", "Ardeidae", "原生", ""),
+        SpeciesPreset("翠鳥", "Alcedo atthis", "鳥類", "t0039398", "Alcedinidae", "原生", ""),
+        SpeciesPreset("樹鵲", "Dendrocitta formosae", "鳥類", "t0039977", "Corvidae", "原生", ""),
+        SpeciesPreset("臺灣紫嘯鶇", "Myophonus insularis", "鳥類", "t0040310", "Muscicapidae", "台灣特有", ""),
+        SpeciesPreset("鉛色水鶇", "Phoenicurus fuliginosus", "鳥類", "t0040328", "Muscicapidae", "原生", ""),
+        SpeciesPreset("台灣獼猴", "Macaca cyclopis", "哺乳類", "t0032301", "Cercopithecidae", "台灣特有", ""),
+        SpeciesPreset("赤腹松鼠", "Callosciurus erythraeus", "哺乳類", "t0032245", "Sciuridae", "原生", ""),
+        SpeciesPreset("山羌", "Muntiacus reevesi", "哺乳類", "t0032350", "Cervidae", "原生", ""),
+        SpeciesPreset("斯文豪氏攀蜥", "Diploderma swinhonis", "兩棲爬蟲", "t0036815", "Agamidae", "台灣特有", ""),
+        SpeciesPreset("臺北樹蛙", "Zhangixalus taipeianus", "兩棲爬蟲", "t0037112", "Rhacophoridae", "台灣特有", ""),
+        SpeciesPreset("莫氏樹蛙", "Zhangixalus moltrechti", "兩棲爬蟲", "t0037108", "Rhacophoridae", "台灣特有", ""),
+        SpeciesPreset("梭德氏赤蛙", "Rana sauteri", "兩棲爬蟲", "t0037041", "Ranidae", "台灣特有", ""),
+        SpeciesPreset("拉都希氏赤蛙", "Hylarana latouchii", "兩棲爬蟲", "t0037025", "Ranidae", "原生", ""),
+        SpeciesPreset("台灣馬口魚", "Candidia barbata", "魚類", "t0034210", "Xenocyprididae", "台灣特有", ""),
+        SpeciesPreset("臺灣鏟頜魚", "Onychostoma barbatulum", "魚類", "t0034185", "Cyprinidae", "原生", ""),
+        SpeciesPreset("台灣澤蟹", "Geothelphusa albogilva", "甲殼類", "t0028114", "Potamidae", "台灣特有", ""),
+        SpeciesPreset("拉氏清溪蟹", "Candidiopotamon rathbuni", "甲殼類", "t0028132", "Potamidae", "台灣特有", ""),
+        SpeciesPreset("多齒新米蝦", "Neocaridina denticulata", "甲殼類", "t0028201", "Atyidae", "原生", ""),
+        SpeciesPreset("斯文豪氏大蝸牛", "Nesiohelix swinhoei", "軟體動物", "t0026401", "Camaenidae", "台灣特有", ""),
+        SpeciesPreset("青帶鳳蝶", "Graphium sarpedon", "昆蟲", "t0019112", "Papilionidae", "原生", ""),
+        SpeciesPreset("大鳳蝶", "Papilio memnon", "昆蟲", "t0019145", "Papilionidae", "原生", ""),
+        SpeciesPreset("杜虹花", "Callicarpa formosana", "植物", "t0008112", "Lamiaceae", "原生", ""),
+        SpeciesPreset("筆筒樹", "Sphaeropteris lepifera", "植物", "t0001205", "Cyatheaceae", "原生", ""),
     )
 }

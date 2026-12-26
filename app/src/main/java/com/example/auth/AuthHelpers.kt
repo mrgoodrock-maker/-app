@@ -64,6 +64,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -219,12 +220,14 @@ fun AuthScreen(
         painterResource(R.drawable.img_auth_hero)
     } else null
 
+    val bgBase = MaterialTheme.colorScheme.background
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(bgBase),
     ) {
-        // Atmospheric full-bleed forest hero header
+        // Original static forest hero backdrop
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -244,9 +247,9 @@ fun AuthScreen(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
+                                Color.Black.copy(alpha = 0.25f),
                                 Color.Black.copy(alpha = 0.12f),
-                                Color.Black.copy(alpha = 0.35f),
-                                MaterialTheme.colorScheme.background,
+                                bgBase,
                             )
                         )
                     )
@@ -422,6 +425,22 @@ fun AuthScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    modifier = Modifier.testTag("auth_version_badge"),
+                ) {
+                    Text(
+                        text = "目前版本 v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(24.dp))
             }

@@ -615,9 +615,19 @@ fun RarefactionCurveChart(
 fun SurveyFormDialog(
     initialSurvey: SurveyProject? = null,
     availableHabitats: List<String> = EcoCatalog.habitats,
+    availableMorphometrics: List<String> = EcoCatalog.morphometrics,
     isSaving: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, location: String, surveyDate: String, weather: String, primaryHabitat: String, notes: String) -> Unit,
+    onConfirm: (
+        title: String,
+        location: String,
+        surveyDate: String,
+        weather: String,
+        primaryHabitat: String,
+        notes: String,
+        enabledLogFields: List<String>,
+        enabledMorphometrics: List<String>,
+    ) -> Unit,
 ) {
     val defaultDate = remember {
         SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
@@ -627,6 +637,12 @@ fun SurveyFormDialog(
         val existing = initialSurvey?.primaryHabitat?.trim().orEmpty()
         if (existing.isNotEmpty() && existing !in base) listOf(existing) + base else base
     }
+    val morphOptions = remember(availableMorphometrics, initialSurvey?.enabledMorphometrics) {
+        val base = availableMorphometrics.filter { it.isNotBlank() }.ifEmpty { EcoCatalog.morphometrics }
+        val extras = initialSurvey?.enabledMorphometrics.orEmpty().filter { it.isNotBlank() && it !in base }
+        base + extras
+    }
+
     var title by remember(initialSurvey) { mutableStateOf(initialSurvey?.title.orEmpty()) }
     var location by remember(initialSurvey) { mutableStateOf(initialSurvey?.location.orEmpty()) }
     var surveyDate by remember(initialSurvey) { mutableStateOf(initialSurvey?.surveyDate?.ifBlank { defaultDate } ?: defaultDate) }
@@ -635,6 +651,12 @@ fun SurveyFormDialog(
         mutableStateOf(initialSurvey?.primaryHabitat?.ifBlank { habitatOptions.first() } ?: habitatOptions.first())
     }
     var notes by remember(initialSurvey) { mutableStateOf(initialSurvey?.notes.orEmpty()) }
+    var enabledFields by remember(initialSurvey) {
+        mutableStateOf(initialSurvey?.effectiveLogFields() ?: com.example.data.QuickLogField.defaultSelection)
+    }
+    var enabledMorphs by remember(initialSurvey, morphOptions) {
+        mutableStateOf(initialSurvey?.effectiveMorphometrics(morphOptions)?.toSet() ?: morphOptions.toSet())
+    }
     var showError by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -686,7 +708,7 @@ fun SurveyFormDialog(
                     leadingIcon = { Icon(Icons.Outlined.CalendarToday, contentDescription = null) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("主要棲地環境", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("主要棲地環境（可於「設定」自定義）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -711,6 +733,45 @@ fun SurveyFormDialog(
                         )
                     }
                 }
+                Text("快速生態記錄顯示欄位（此專案專用）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    com.example.data.QuickLogField.entries.forEach { field ->
+                        val selected = field in enabledFields
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                enabledFields = if (selected) {
+                                    if (field == com.example.data.QuickLogField.TAXON_SPECIES) enabledFields
+                                    else enabledFields - field
+                                } else {
+                                    enabledFields + field
+                                }
+                            },
+                            label = { Text(field.label.substringBefore("（"), style = MaterialTheme.typography.bodySmall) },
+                        )
+                    }
+                }
+                if (com.example.data.QuickLogField.MORPHOMETRICS in enabledFields) {
+                    Text("啟用之個體性質測量項目", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        morphOptions.forEach { m ->
+                            val selected = m in enabledMorphs
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    enabledMorphs = if (selected) enabledMorphs - m else enabledMorphs + m
+                                },
+                                label = { Text(m, style = MaterialTheme.typography.bodySmall) },
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it.take(1000) },
@@ -732,6 +793,8 @@ fun SurveyFormDialog(
                     if (title.trim().isEmpty()) {
                         showError = true
                     } else {
+                        val fieldIds = com.example.data.QuickLogField.entries.filter { it in enabledFields }.map { it.name }
+                        val morphIds = morphOptions.filter { it in enabledMorphs }
                         onConfirm(
                             title.trim(),
                             location.trim(),
@@ -739,6 +802,8 @@ fun SurveyFormDialog(
                             weather,
                             primaryHabitat,
                             notes.trim(),
+                            fieldIds,
+                            morphIds,
                         )
                     }
                 },

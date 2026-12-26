@@ -17,14 +17,14 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Forest
-import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Forest
-import androidx.compose.material.icons.outlined.ListAlt
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -66,9 +66,9 @@ import com.example.ui.EcoTab
 import com.example.ui.EcoViewModel
 import com.example.ui.UiEvent
 import com.example.ui.screens.AnalyticsScreen
+import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HubScreen
 import com.example.ui.screens.QuickLogScreen
-import com.example.ui.screens.RecordsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.EcoSurveyTheme
 import com.google.firebase.Firebase
@@ -81,9 +81,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            EcoSurveyTheme {
-                AppNavigation()
-            }
+            AppNavigation()
         }
     }
 }
@@ -102,7 +100,9 @@ private fun AppNavigation() {
 
     val user = currentUser
     if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        EcoSurveyTheme {
+            AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        }
     } else {
         key(user.uid) {
             AuthenticatedEcoApp(
@@ -133,7 +133,12 @@ private fun AuthenticatedEcoApp(
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
-                EcoViewModel(EcoRepository(db), currentUserId)
+                EcoViewModel(
+                    repository = EcoRepository(db),
+                    currentUserId = currentUserId,
+                    currentUserEmail = userEmail,
+                    currentUserName = userDisplayName,
+                )
             }
         },
     )
@@ -141,15 +146,24 @@ private fun AuthenticatedEcoApp(
     val preferencesState by viewModel.preferencesState.collectAsStateWithLifecycle()
     val surveysState by viewModel.surveysState.collectAsStateWithLifecycle()
     val observationsState by viewModel.observationsState.collectAsStateWithLifecycle()
+    val environmentState by viewModel.environmentState.collectAsStateWithLifecycle()
+    val sharedProjectsState by viewModel.sharedProjectsState.collectAsStateWithLifecycle()
+    val selectedSharedProjectId by viewModel.selectedSharedProjectId.collectAsStateWithLifecycle()
+    val sharedEntriesState by viewModel.sharedEntriesState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val activeSurveyId by viewModel.activeSurveyId.collectAsStateWithLifecycle()
     val editingObservation by viewModel.editingObservation.collectAsStateWithLifecycle()
+    val prefillSpecies by viewModel.prefillSpecies.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
 
     val effectiveBehaviors = remember(preferencesState) { preferencesState.effectiveBehaviors() }
     val effectiveHabitats = remember(preferencesState) { preferencesState.effectiveHabitats() }
     val effectiveMicroHabitats = remember(preferencesState) { preferencesState.effectiveMicroHabitats() }
+    val effectiveMorphometrics = remember(preferencesState) { preferencesState.effectiveMorphometrics() }
+    val effectiveWaterMetrics = remember(preferencesState) { preferencesState.effectiveWaterMetrics() }
+    val effectiveSubstrateMetrics = remember(preferencesState) { preferencesState.effectiveSubstrateMetrics() }
     val selectedMetrics = remember(preferencesState) { preferencesState.effectiveSelectedMetrics() }
+    val appLanguage = preferencesState.appLanguage
 
     val surveys = (surveysState as? DataUiState.Success)?.data.orEmpty()
     val observations = (observationsState as? DataUiState.Success)?.data.orEmpty()
@@ -162,9 +176,7 @@ private fun AuthenticatedEcoApp(
         viewModel.events.collect { event ->
             when (event) {
                 is UiEvent.Message -> snackbarHostState.showSnackbar(event.text)
-                is UiEvent.ObservationSaved -> {
-                    // Stay ready for fast sequential logging
-                }
+                is UiEvent.ObservationSaved, is UiEvent.EnvironmentSaved -> Unit
             }
         }
     }
@@ -178,215 +190,278 @@ private fun AuthenticatedEcoApp(
     val navItems = listOf(
         Triple(EcoTab.HUB, Icons.Filled.Forest, Icons.Outlined.Forest),
         Triple(EcoTab.LOG, Icons.Filled.AddCircle, Icons.Outlined.AddCircleOutline),
-        Triple(EcoTab.RECORDS, Icons.Filled.ListAlt, Icons.Outlined.ListAlt),
+        Triple(EcoTab.RECORDS, Icons.Filled.Explore, Icons.Outlined.Explore),
         Triple(EcoTab.ANALYTICS, Icons.Filled.BarChart, Icons.Outlined.BarChart),
         Triple(EcoTab.SETTINGS, Icons.Filled.Settings, Icons.Outlined.Settings),
     )
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 840.dp
+    EcoSurveyTheme(
+        bgTheme = preferencesState.bgTheme,
+        fontScaleMultiplier = preferencesState.effectiveFontScaleFloat(),
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 840.dp
 
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = {
-                SnackbarHost(hostState = snackbarHostState) { data ->
-                    Snackbar(
-                        snackbarData = data,
-                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    )
-                }
-            },
-            floatingActionButton = {
-                if (selectedTab == EcoTab.HUB && surveys.isNotEmpty()) {
-                    FloatingActionButton(
-                        onClick = { viewModel.startQuickLog(surveys.first().id) },
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary,
-                        modifier = Modifier.testTag("fab_quick_log"),
-                    ) {
-                        Icon(Icons.Outlined.Add, contentDescription = "快速新增觀察記錄")
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = {
+                    SnackbarHost(hostState = snackbarHostState) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        )
                     }
-                }
-            },
-            bottomBar = {
-                if (!useRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp,
-                    ) {
-                        navItems.forEach { (tab, filledIcon, outlinedIcon) ->
-                            val selected = selectedTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    if (tab == EcoTab.ANALYTICS) analyticsScopeSurveyId = null
-                                    viewModel.selectTab(tab)
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) filledIcon else outlinedIcon,
-                                        contentDescription = tab.label,
-                                    )
-                                },
-                                label = { Text(tab.label) },
-                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}"),
-                            )
+                },
+                floatingActionButton = {
+                    if (selectedTab == EcoTab.HUB && surveys.isNotEmpty()) {
+                        FloatingActionButton(
+                            onClick = { viewModel.startQuickLog(surveys.first().id) },
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            modifier = Modifier.testTag("fab_quick_log"),
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = "快速新增觀察記錄")
                         }
                     }
-                }
-            },
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                if (useRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
-                    ) {
-                        navItems.forEach { (tab, filledIcon, outlinedIcon) ->
-                            val selected = selectedTab == tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = {
-                                    if (tab == EcoTab.ANALYTICS) analyticsScopeSurveyId = null
-                                    viewModel.selectTab(tab)
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) filledIcon else outlinedIcon,
-                                        contentDescription = tab.label,
-                                    )
-                                },
-                                label = { Text(tab.label) },
-                            )
+                },
+                bottomBar = {
+                    if (!useRail) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                        ) {
+                            navItems.forEach { (tab, filledIcon, outlinedIcon) ->
+                                val selected = selectedTab == tab
+                                val label = tab.label(appLanguage)
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        if (tab == EcoTab.ANALYTICS) analyticsScopeSurveyId = null
+                                        viewModel.selectTab(tab)
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) filledIcon else outlinedIcon,
+                                            contentDescription = label,
+                                        )
+                                    },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("nav_${tab.name.lowercase()}"),
+                                )
+                            }
                         }
                     }
-                }
-
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.TopCenter,
+                },
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
                 ) {
+                    if (useRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+                        ) {
+                            navItems.forEach { (tab, filledIcon, outlinedIcon) ->
+                                val selected = selectedTab == tab
+                                val label = tab.label(appLanguage)
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = {
+                                        if (tab == EcoTab.ANALYTICS) analyticsScopeSurveyId = null
+                                        viewModel.selectTab(tab)
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) filledIcon else outlinedIcon,
+                                            contentDescription = label,
+                                        )
+                                    },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                    }
+
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 760.dp),
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        when (selectedTab) {
-                            EcoTab.HUB -> HubScreen(
-                                userDisplayName = userDisplayName,
-                                userEmail = userEmail,
-                                surveysState = surveysState,
-                                observationsState = observationsState,
-                                availableHabitats = effectiveHabitats,
-                                isSaving = isSaving,
-                                onCreateSurvey = { title, loc, date, w, hab, notes ->
-                                    viewModel.createSurvey(title, loc, date, w, hab, notes)
-                                },
-                                onUpdateSurvey = { id, title, loc, date, w, hab, notes ->
-                                    viewModel.updateSurvey(id, title, loc, date, w, hab, notes)
-                                },
-                                onDeleteSurvey = { survey, allObs ->
-                                    viewModel.deleteSurvey(survey, allObs)
-                                },
-                                onQuickLog = { surveyId -> viewModel.startQuickLog(surveyId) },
-                                onOpenAnalytics = { surveyId ->
-                                    analyticsScopeSurveyId = surveyId
-                                    viewModel.selectTab(EcoTab.ANALYTICS)
-                                },
-                                onOpenSettings = { viewModel.selectTab(EcoTab.SETTINGS) },
-                                onSignOut = {
-                                    signOut(credentialManager, scope)
-                                },
-                                showCreateDialogExternal = showCreateSurveyDialog,
-                                onDismissCreateDialog = { showCreateSurveyDialog = false },
-                            )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 760.dp),
+                        ) {
+                            when (selectedTab) {
+                                EcoTab.HUB -> HubScreen(
+                                    userDisplayName = userDisplayName,
+                                    userEmail = userEmail,
+                                    surveysState = surveysState,
+                                    observationsState = observationsState,
+                                    envRecords = environmentState,
+                                    availableHabitats = effectiveHabitats,
+                                    availableMorphometrics = effectiveMorphometrics,
+                                    appLanguage = appLanguage,
+                                    isSaving = isSaving,
+                                    onCreateSurvey = { title, loc, date, w, hab, notes, fields, morphs ->
+                                        viewModel.createSurvey(title, loc, date, w, hab, notes, fields, morphs)
+                                    },
+                                    onUpdateSurvey = { id, title, loc, date, w, hab, notes, fields, morphs ->
+                                        viewModel.updateSurvey(id, title, loc, date, w, hab, notes, fields, morphs)
+                                    },
+                                    onDeleteSurvey = { survey, allObs, allEnv ->
+                                        viewModel.deleteSurvey(survey, allObs, allEnv)
+                                    },
+                                    onQuickLog = { surveyId -> viewModel.startQuickLog(surveyId) },
+                                    onOpenAnalytics = { surveyId ->
+                                        analyticsScopeSurveyId = surveyId
+                                        viewModel.selectTab(EcoTab.ANALYTICS)
+                                    },
+                                    onOpenSettings = { viewModel.selectTab(EcoTab.SETTINGS) },
+                                    onSignOut = { signOut(credentialManager, scope) },
+                                    showCreateDialogExternal = showCreateSurveyDialog,
+                                    onDismissCreateDialog = { showCreateSurveyDialog = false },
+                                )
 
-                            EcoTab.LOG -> QuickLogScreen(
-                                surveys = surveys,
-                                pastObservations = observations,
-                                activeSurveyId = activeSurveyId,
-                                editingObservation = editingObservation,
-                                availableBehaviors = effectiveBehaviors,
-                                availableHabitats = effectiveHabitats,
-                                availableMicroHabitats = effectiveMicroHabitats,
-                                isSaving = isSaving,
-                                onSelectSurvey = { viewModel.selectActiveSurvey(it) },
-                                onCreateSurveyInline = { title, loc, date, w, hab, notes ->
-                                    viewModel.createSurvey(title, loc, date, w, hab, notes)
-                                },
-                                onCancelEdit = {
-                                    viewModel.clearEditingObservation()
-                                    viewModel.selectTab(EcoTab.RECORDS)
-                                },
-                                onSaveObservation = { existingId, surveyId, surveyTitle, species, sci, taxon, total, beh, behCounts, hab, micro, time, w, lat, lon, elev, notes, photoPath, photoName ->
-                                    viewModel.saveObservation(
-                                        existingId = existingId,
-                                        surveyId = surveyId,
-                                        surveyTitle = surveyTitle,
-                                        speciesName = species,
-                                        scientificName = sci,
-                                        taxonGroup = taxon,
-                                        totalCount = total,
-                                        primaryBehavior = beh,
-                                        behaviorCounts = behCounts,
-                                        habitat = hab,
-                                        microHabitat = micro,
-                                        observedAtText = time,
-                                        weather = w,
-                                        latitude = lat,
-                                        longitude = lon,
-                                        elevationMeters = elev,
-                                        notes = notes,
-                                        photoLocalPath = photoPath,
-                                        photoFileName = photoName,
-                                    )
-                                },
-                                onNotify = { msg, isErr -> viewModel.notifyMessage(msg, isErr) },
-                            )
+                                EcoTab.LOG -> QuickLogScreen(
+                                    surveys = surveys,
+                                    pastObservations = observations,
+                                    envRecords = environmentState,
+                                    activeSurveyId = activeSurveyId,
+                                    editingObservation = editingObservation,
+                                    prefillSpecies = prefillSpecies,
+                                    observerDefaultName = userDisplayName,
+                                    appLanguage = appLanguage,
+                                    availableBehaviors = effectiveBehaviors,
+                                    availableHabitats = effectiveHabitats,
+                                    availableMicroHabitats = effectiveMicroHabitats,
+                                    availableMorphometrics = effectiveMorphometrics,
+                                    availableWaterMetrics = effectiveWaterMetrics,
+                                    availableSubstrateMetrics = effectiveSubstrateMetrics,
+                                    isSaving = isSaving,
+                                    onSelectSurvey = { viewModel.selectActiveSurvey(it) },
+                                    onCreateSurveyInline = { title, loc, date, w, hab, notes, fields, morphs ->
+                                        viewModel.createSurvey(title, loc, date, w, hab, notes, fields, morphs)
+                                    },
+                                    onCancelEdit = {
+                                        viewModel.clearEditingObservation()
+                                        viewModel.selectTab(EcoTab.RECORDS)
+                                    },
+                                    onClearPrefill = { viewModel.clearPrefillSpecies() },
+                                    onSaveObservation = { existingId, surveyId, surveyTitle, species, sci, taxon, total, beh, behCounts, hab, micro, time, w, lat, lon, elev, morphs, observer, notes, photoPath, photoName ->
+                                        viewModel.saveObservation(
+                                            existingId = existingId,
+                                            surveyId = surveyId,
+                                            surveyTitle = surveyTitle,
+                                            speciesName = species,
+                                            scientificName = sci,
+                                            taxonGroup = taxon,
+                                            totalCount = total,
+                                            primaryBehavior = beh,
+                                            behaviorCounts = behCounts,
+                                            habitat = hab,
+                                            microHabitat = micro,
+                                            observedAtText = time,
+                                            weather = w,
+                                            latitude = lat,
+                                            longitude = lon,
+                                            elevationMeters = elev,
+                                            morphometrics = morphs,
+                                            observerName = observer,
+                                            notes = notes,
+                                            photoLocalPath = photoPath,
+                                            photoFileName = photoName,
+                                        )
+                                    },
+                                    onSaveEnvironment = { sId, sTitle, time, water, sub, notes ->
+                                        viewModel.saveEnvironmentRecord(sId, sTitle, time, water, sub, notes)
+                                    },
+                                    onDeleteEnvironment = { id -> viewModel.deleteEnvironmentRecord(id) },
+                                    onNotify = { msg, isErr -> viewModel.notifyMessage(msg, isErr) },
+                                )
 
-                            EcoTab.RECORDS -> RecordsScreen(
-                                surveys = surveys,
-                                observations = observations,
-                                onEditObservation = { obs -> viewModel.startEditObservation(obs) },
-                                onDeleteObservation = { obs -> viewModel.deleteObservation(obs) },
-                                onStartQuickLog = { viewModel.startQuickLog() },
-                            )
+                                EcoTab.RECORDS -> ExploreScreen(
+                                    currentUserId = currentUserId,
+                                    currentUserName = userDisplayName,
+                                    currentUserEmail = userEmail,
+                                    appLanguage = appLanguage,
+                                    surveys = surveys,
+                                    observations = observations,
+                                    envRecords = environmentState,
+                                    sharedProjects = sharedProjectsState,
+                                    selectedSharedProjectId = selectedSharedProjectId,
+                                    sharedEntries = sharedEntriesState,
+                                    availableBehaviors = effectiveBehaviors,
+                                    availableHabitats = effectiveHabitats,
+                                    isSaving = isSaving,
+                                    onEditObservation = { obs -> viewModel.startEditObservation(obs) },
+                                    onDeleteObservation = { obs -> viewModel.deleteObservation(obs) },
+                                    onStartQuickLog = { viewModel.startQuickLog() },
+                                    onApplySpecies = { common, sci, taxon ->
+                                        viewModel.applySpeciesToQuickLog(common, sci, taxon)
+                                    },
+                                    onSelectSharedProject = { pid -> viewModel.selectSharedProject(pid) },
+                                    onPublishSurvey = { survey, emails, isPublic ->
+                                        viewModel.publishSurveyToShared(survey, observations, environmentState, emails, isPublic)
+                                    },
+                                    onUpdateCollaborators = { pid, emails, isPublic ->
+                                        viewModel.updateSharedCollaborators(pid, emails, isPublic)
+                                    },
+                                    onUpdateSharedProjectInfo = { pid, title, loc, notes ->
+                                        viewModel.updateSharedProjectInfo(pid, title, loc, notes)
+                                    },
+                                    onAddSharedObservation = { pid, sp, sci, tax, cnt, beh, hab, time, notes ->
+                                        viewModel.addSharedObservation(pid, sp, sci, tax, cnt, beh, hab, time, notes)
+                                    },
+                                    onDeleteSharedProject = { pid -> viewModel.deleteSharedProject(pid) },
+                                    onDeleteSharedEntry = { pid, eid -> viewModel.deleteSharedEntry(pid, eid) },
+                                    onNotify = { msg, isErr -> viewModel.notifyMessage(msg, isErr) },
+                                )
 
-                            EcoTab.ANALYTICS -> AnalyticsScreen(
-                                surveys = surveys,
-                                observations = observations,
-                                initialSurveyId = analyticsScopeSurveyId,
-                                selectedMetrics = selectedMetrics,
-                                onUpdateSelectedMetrics = { metrics -> viewModel.saveSelectedMetrics(metrics) },
-                                onStartQuickLog = { viewModel.startQuickLog() },
-                                onNotify = { msg, isErr -> viewModel.notifyMessage(msg, isErr) },
-                            )
+                                EcoTab.ANALYTICS -> AnalyticsScreen(
+                                    surveys = surveys,
+                                    observations = observations,
+                                    initialSurveyId = analyticsScopeSurveyId,
+                                    selectedMetrics = selectedMetrics,
+                                    onUpdateSelectedMetrics = { metrics -> viewModel.saveSelectedMetrics(metrics) },
+                                    onStartQuickLog = { viewModel.startQuickLog() },
+                                    onNotify = { msg, isErr -> viewModel.notifyMessage(msg, isErr) },
+                                )
 
-                            EcoTab.SETTINGS -> SettingsScreen(
-                                userDisplayName = userDisplayName,
-                                userEmail = userEmail,
-                                behaviors = effectiveBehaviors,
-                                habitats = effectiveHabitats,
-                                microHabitats = effectiveMicroHabitats,
-                                hasCustomBehaviors = preferencesState.customBehaviors.isNotEmpty(),
-                                hasCustomHabitats = preferencesState.customHabitats.isNotEmpty(),
-                                hasCustomMicroHabitats = preferencesState.customMicroHabitats.isNotEmpty(),
-                                isSaving = isSaving,
-                                onSaveBehaviors = { list -> viewModel.saveCustomBehaviors(list) },
-                                onSaveHabitats = { list -> viewModel.saveCustomHabitats(list) },
-                                onSaveMicroHabitats = { list -> viewModel.saveCustomMicroHabitats(list) },
-                                onResetAllTerminology = { viewModel.resetTerminologyToDefaults() },
-                                onSignOut = {
-                                    signOut(credentialManager, scope)
-                                },
-                                onNotify = { msg, isErr -> viewModel.notifyMessage(msg, isErr) },
-                            )
+                                EcoTab.SETTINGS -> SettingsScreen(
+                                    userDisplayName = userDisplayName,
+                                    userEmail = userEmail,
+                                    behaviors = effectiveBehaviors,
+                                    habitats = effectiveHabitats,
+                                    microHabitats = effectiveMicroHabitats,
+                                    morphometrics = effectiveMorphometrics,
+                                    waterMetrics = effectiveWaterMetrics,
+                                    substrateMetrics = effectiveSubstrateMetrics,
+                                    hasCustomBehaviors = preferencesState.customBehaviors.isNotEmpty(),
+                                    hasCustomHabitats = preferencesState.customHabitats.isNotEmpty(),
+                                    hasCustomMicroHabitats = preferencesState.customMicroHabitats.isNotEmpty(),
+                                    hasCustomMorphometrics = preferencesState.customMorphometrics.isNotEmpty(),
+                                    hasCustomWaterMetrics = preferencesState.customWaterMetrics.isNotEmpty(),
+                                    hasCustomSubstrateMetrics = preferencesState.customSubstrateMetrics.isNotEmpty(),
+                                    appLanguage = appLanguage,
+                                    bgTheme = preferencesState.bgTheme,
+                                    fontScale = preferencesState.fontScale,
+                                    isSaving = isSaving,
+                                    onSaveBehaviors = { viewModel.saveCustomBehaviors(it) },
+                                    onSaveHabitats = { viewModel.saveCustomHabitats(it) },
+                                    onSaveMicroHabitats = { viewModel.saveCustomMicroHabitats(it) },
+                                    onSaveMorphometrics = { viewModel.saveCustomMorphometrics(it) },
+                                    onSaveWaterMetrics = { viewModel.saveCustomWaterMetrics(it) },
+                                    onSaveSubstrateMetrics = { viewModel.saveCustomSubstrateMetrics(it) },
+                                    onSaveAppearance = { lang, theme, scale -> viewModel.saveAppearance(lang, theme, scale) },
+                                    onResetAllTerminology = { viewModel.resetTerminologyToDefaults() },
+                                    onSignOut = { signOut(credentialManager, scope) },
+                                    onNotify = { msg, isErr -> viewModel.notifyMessage(msg, isErr) },
+                                )
+                            }
                         }
                     }
                 }
