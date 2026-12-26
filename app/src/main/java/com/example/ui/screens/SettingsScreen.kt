@@ -17,17 +17,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,17 +50,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.data.AppUpdater
 import com.example.data.EcoChangelog
+import com.example.data.ReleaseInfo
+import com.example.data.UpdateCheckResult
 import com.example.ui.components.FieldBadge
 import com.example.ui.components.SectionHeader
+import kotlinx.coroutines.launch
 
 private enum class TermCategory(val label: String, val hint: String) {
     BEHAVIOR("行為名詞", "例如：求偶展示、夜棲、育雛餵食"),
@@ -98,10 +111,18 @@ fun SettingsScreen(
         TermCategory.MICRO_HABITAT -> onSaveMicroHabitats
     }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var newTermInput by remember { mutableStateOf("") }
     var editingTermPair by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var showResetConfirm by remember { mutableStateOf(false) }
+
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var updateStatusIsError by remember { mutableStateOf(false) }
+    var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -316,6 +337,162 @@ fun SettingsScreen(
 
                     Text(
                         text = "提示：修改或刪除名詞不會更動過去已儲存的歷史觀察記錄。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        // App Update Card (GitHub Releases)
+        item {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("app_update_card"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "檢查版本更新",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "來源：GitHub Releases（${AppUpdater.GITHUB_REPO}）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                if (!isCheckingUpdate) {
+                                    isCheckingUpdate = true
+                                    updateStatusText = null
+                                    updateStatusIsError = false
+                                    scope.launch {
+                                        val result = AppUpdater.checkLatestRelease(BuildConfig.VERSION_NAME)
+                                        isCheckingUpdate = false
+                                        when (result) {
+                                            is UpdateCheckResult.UpdateAvailable -> {
+                                                availableRelease = result.release
+                                                updateStatusText = "發現新版 ${result.release.versionTag}！"
+                                                updateStatusIsError = false
+                                            }
+                                            is UpdateCheckResult.UpToDate -> {
+                                                updateStatusText = "目前已是最新版本（v${result.currentVersion} / 線上 ${result.latestTag}）"
+                                                updateStatusIsError = false
+                                                onNotify("目前已是最新版本", false)
+                                            }
+                                            is UpdateCheckResult.NotFound -> {
+                                                updateStatusText = result.message
+                                                updateStatusIsError = true
+                                            }
+                                            is UpdateCheckResult.Error -> {
+                                                updateStatusText = result.message
+                                                updateStatusIsError = true
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isCheckingUpdate,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .height(48.dp)
+                                .testTag("check_update_button"),
+                        ) {
+                            if (isCheckingUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("檢查中…")
+                            } else {
+                                Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("檢查更新")
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val opened = AppUpdater.openDownloadPage(context, AppUpdater.RELEASES_PAGE_URL)
+                                if (!opened) {
+                                    onNotify("無法開啟瀏覽器，請手動前往 GitHub Releases", true)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("open_releases_button"),
+                        ) {
+                            Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("前往下載", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    if (!updateStatusText.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (updateStatusIsError) MaterialTheme.colorScheme.errorContainer
+                            else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (!updateStatusIsError) {
+                                    Icon(
+                                        Icons.Outlined.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Text(
+                                    text = updateStatusText.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (updateStatusIsError) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "檢查到新版後將開啟瀏覽器下載 APK，下載完成即可直接安裝（相同簽章金鑰可免移除覆蓋更新）。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -540,6 +717,82 @@ fun SettingsScreen(
                     },
                 ) {
                     Text("儲存")
+                }
+            },
+        )
+    }
+
+    if (availableRelease != null) {
+        val release = availableRelease!!
+        val downloadTarget = release.apkDownloadUrl ?: release.htmlUrl
+        AlertDialog(
+            onDismissRequest = { availableRelease = null },
+            icon = {
+                Icon(
+                    Icons.Outlined.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = { Text("發現新版本 ${release.versionTag}") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = release.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (release.publishedDate.isNotBlank()) {
+                        Text(
+                            text = "發布日期：${release.publishedDate}（目前安裝：v${BuildConfig.VERSION_NAME}）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = release.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                    if (release.apkDownloadUrl == null) {
+                        Text(
+                            text = "此 Release 尚未偵測到 APK 附件，點擊按鈕將開啟 Release 頁面。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { availableRelease = null }) {
+                    Text("稍後再說")
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val opened = AppUpdater.openDownloadPage(context, downloadTarget)
+                        if (!opened) {
+                            onNotify("無法開啟下載連結", true)
+                        }
+                        availableRelease = null
+                    },
+                    modifier = Modifier.testTag("download_update_button"),
+                ) {
+                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (release.apkDownloadUrl != null) "前往下載 APK" else "開啟 Release 頁")
                 }
             },
         )
