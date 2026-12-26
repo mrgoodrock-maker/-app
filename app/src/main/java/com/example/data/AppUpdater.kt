@@ -27,7 +27,7 @@ sealed interface UpdateCheckResult {
 }
 
 object AppUpdater {
-    const val GITHUB_REPO = "mrgoodrock-maker/repo"
+    const val GITHUB_REPO = "mrgoodrock-maker/-app"
     const val RELEASES_PAGE_URL = "https://github.com/$GITHUB_REPO/releases"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
 
