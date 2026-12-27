@@ -42,6 +42,50 @@ object ExcelExporter {
         return "${safe}_${stamp}.csv"
     }
 
+    fun filterConfigForSurvey(
+        config: ExcelExportConfig,
+        surveys: List<SurveyProject>,
+    ): ExcelExportConfig {
+        if (surveys.size != 1) return config
+        val enabled = surveys.first().effectiveLogFields()
+        val allowedCols = config.selectedColumns.filter { col ->
+            when (col) {
+                ExcelColumnOption.TAXON, ExcelColumnOption.SPECIES_NAME, ExcelColumnOption.SCIENTIFIC_NAME ->
+                    QuickLogField.TAXON_SPECIES in enabled
+                ExcelColumnOption.TOTAL_COUNT ->
+                    QuickLogField.COUNT in enabled
+                ExcelColumnOption.PRIMARY_BEHAVIOR, ExcelColumnOption.BEHAVIOR_DETAIL ->
+                    QuickLogField.BEHAVIOR in enabled
+                ExcelColumnOption.HABITAT ->
+                    QuickLogField.HABITAT in enabled
+                ExcelColumnOption.MICRO_HABITAT ->
+                    QuickLogField.MICRO_HABITAT in enabled
+                ExcelColumnOption.OBSERVED_AT, ExcelColumnOption.WEATHER ->
+                    QuickLogField.TIME_WEATHER in enabled
+                ExcelColumnOption.COORDINATES, ExcelColumnOption.ELEVATION ->
+                    QuickLogField.COORDINATES in enabled
+                ExcelColumnOption.MORPHOMETRICS ->
+                    QuickLogField.MORPHOMETRICS in enabled
+                ExcelColumnOption.PHOTO_FILE ->
+                    QuickLogField.PHOTO in enabled
+                ExcelColumnOption.NOTES ->
+                    QuickLogField.NOTES in enabled
+                ExcelColumnOption.SURVEY_TITLE, ExcelColumnOption.LOCATION, ExcelColumnOption.OBSERVER -> true
+            }
+        }.toSet()
+        val allowedSheets = config.selectedSheets.filter { sheet ->
+            when (sheet) {
+                ExcelSheetOption.SPECIES_BEHAVIOR -> QuickLogField.BEHAVIOR in enabled
+                ExcelSheetOption.SPECIES_HABITAT -> QuickLogField.HABITAT in enabled
+                else -> true
+            }
+        }.toSet()
+        return config.copy(
+            selectedSheets = allowedSheets.ifEmpty { setOf(ExcelSheetOption.SUMMARY) },
+            selectedColumns = allowedCols.ifEmpty { setOf(ExcelColumnOption.SPECIES_NAME) },
+        )
+    }
+
     fun writeXlsxToStream(
         outputStream: OutputStream,
         scopeTitle: String,
@@ -49,15 +93,17 @@ object ExcelExporter {
         observations: List<Observation>,
         config: ExcelExportConfig = ExcelExportConfig(),
     ) {
+        val effectiveConfig = filterConfigForSurvey(config, surveys)
         val summary = EcoAnalytics.analyze(observations)
         val exportedAt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
         val surveyMap = surveys.associateBy { it.id }
 
-        val activeSheets = config.selectedSheets.ifEmpty { setOf(ExcelSheetOption.SUMMARY) }
-        val activeMetrics = config.selectedMetrics.ifEmpty { DiversityMetric.defaultSelection }
-        val activeColumns = config.selectedColumns.ifEmpty {
+        val activeSheets = effectiveConfig.selectedSheets.ifEmpty { setOf(ExcelSheetOption.SUMMARY) }
+        val activeMetrics = effectiveConfig.selectedMetrics.ifEmpty { DiversityMetric.defaultSelection }
+        val activeColumns = effectiveConfig.selectedColumns.ifEmpty {
             setOf(ExcelColumnOption.SPECIES_NAME, ExcelColumnOption.TOTAL_COUNT)
         }
+        val singleEnabled = if (surveys.size == 1) surveys.first().effectiveLogFields() else QuickLogField.entries.toSet()
 
         val sheets = mutableListOf<SheetData>()
 
@@ -177,7 +223,17 @@ object ExcelExporter {
                         }
                         ExcelColumnOption.ELEVATION -> row.add(CellValue.Text(obs.elevationMeters))
                         ExcelColumnOption.MORPHOMETRICS -> {
-                            val morphText = obs.morphometrics.entries.joinToString("；") { "${it.key}:${it.value}" }
+                            val morphText = if (obs.individualRecords.isNotEmpty()) {
+                                obs.individualRecords.mapIndexed { idx, row ->
+                                    val traits = row.entries
+                                        .filter { !it.key.startsWith("_") && it.value.isNotBlank() }
+                                        .joinToString("/") { "${it.key}:${it.value}" }
+                                    val photoTag = row["_photoFileName"]?.takeIf { it.isNotBlank() }?.let { " [照片:$it]" }.orEmpty()
+                                    "#${idx + 1} $traits$photoTag"
+                                }.joinToString(" | ")
+                            } else {
+                                obs.morphometrics.entries.joinToString("；") { "${it.key}:${it.value}" }
+                            }
                             row.add(CellValue.Text(morphText))
                         }
                         ExcelColumnOption.OBSERVER -> row.add(CellValue.Text(obs.observerName))
@@ -188,6 +244,32 @@ object ExcelExporter {
                 rawRows.add(row)
             }
             sheets.add(SheetData("原始記錄", colWidths, rawRows))
+        }
+
+        // Optional dedicated multi-individual morphometrics matrix sheet
+        val anyIndividuals = QuickLogField.MORPHOMETRICS in singleEnabled && observations.any { it.individualRecords.isNotEmpty() }
+        if (anyIndividuals && ExcelSheetOption.RAW_RECORDS in activeSheets) {
+            val allKeys = observations.flatMap { obs ->
+                obs.individualRecords.flatMap { row -> row.keys.filter { !it.startsWith("_") } }
+            }.distinct()
+            val headers = listOf(
+                CellValue.Text("觀察時間", 1),
+                CellValue.Text("物種名稱", 1),
+                CellValue.Text("個體編號", 1),
+            ) + allKeys.map { CellValue.Text(it, 1) } + listOf(CellValue.Text("個體照片檔名", 1))
+            val mRows = mutableListOf<List<CellValue>>(headers)
+            observations.forEach { obs ->
+                obs.individualRecords.forEachIndexed { idx, row ->
+                    val dataCells = listOf(
+                        CellValue.Text(obs.observedAtText),
+                        CellValue.Text(obs.speciesName),
+                        CellValue.Text("#${idx + 1}"),
+                    ) + allKeys.map { k -> CellValue.Text(row[k].orEmpty()) } +
+                        listOf(CellValue.Text(row["_photoFileName"].orEmpty()))
+                    mRows.add(dataCells)
+                }
+            }
+            sheets.add(SheetData("個體性質明細", listOf(18.0, 16.0, 10.0) + List(allKeys.size) { 14.0 } + listOf(22.0), mRows))
         }
 
         // Sheet 4: 物種行為統計
@@ -206,28 +288,33 @@ object ExcelExporter {
 
         // Sheet 6: 行為與棲地總計
         if (ExcelSheetOption.BREAKDOWN in activeSheets) {
-            val breakdownRows = mutableListOf<List<CellValue>>(
-                listOf(CellValue.Text("行為類別", 1), CellValue.Text("個體數", 1), CellValue.Text("佔比 (%)", 1))
-            )
-            summary.behaviorStats.forEach { s ->
-                breakdownRows.add(listOf(CellValue.Text(s.label), CellValue.Num(s.count.toDouble()), CellValue.Num(round2(s.ratio * 100.0), 3)))
-            }
-            breakdownRows.add(emptyList())
-            breakdownRows.add(
-                listOf(
-                    CellValue.Text("棲地環境", 1), CellValue.Text("個體數", 1),
-                    CellValue.Text("佔比 (%)", 1), CellValue.Text("出現物種數", 1),
+            val breakdownRows = mutableListOf<List<CellValue>>()
+            if (QuickLogField.BEHAVIOR in singleEnabled) {
+                breakdownRows.add(
+                    listOf(CellValue.Text("行為類別", 1), CellValue.Text("個體數", 1), CellValue.Text("佔比 (%)", 1))
                 )
-            )
-            summary.habitatStats.forEach { s ->
+                summary.behaviorStats.forEach { s ->
+                    breakdownRows.add(listOf(CellValue.Text(s.label), CellValue.Num(s.count.toDouble()), CellValue.Num(round2(s.ratio * 100.0), 3)))
+                }
+                breakdownRows.add(emptyList())
+            }
+            if (QuickLogField.HABITAT in singleEnabled) {
                 breakdownRows.add(
                     listOf(
-                        CellValue.Text(s.label), CellValue.Num(s.count.toDouble()),
-                        CellValue.Num(round2(s.ratio * 100.0), 3), CellValue.Num(s.secondaryCount.toDouble()),
+                        CellValue.Text("棲地環境", 1), CellValue.Text("個體數", 1),
+                        CellValue.Text("佔比 (%)", 1), CellValue.Text("出現物種數", 1),
                     )
                 )
+                summary.habitatStats.forEach { s ->
+                    breakdownRows.add(
+                        listOf(
+                            CellValue.Text(s.label), CellValue.Num(s.count.toDouble()),
+                            CellValue.Num(round2(s.ratio * 100.0), 3), CellValue.Num(s.secondaryCount.toDouble()),
+                        )
+                    )
+                }
+                breakdownRows.add(emptyList())
             }
-            breakdownRows.add(emptyList())
             breakdownRows.add(
                 listOf(
                     CellValue.Text("分類群", 1), CellValue.Text("個體數", 1),
@@ -301,7 +388,8 @@ object ExcelExporter {
         observations: List<Observation>,
         selectedColumns: Set<ExcelColumnOption> = ExcelColumnOption.entries.toSet(),
     ) {
-        val orderedCols = ExcelColumnOption.entries.filter { it in selectedColumns }
+        val filteredCols = filterConfigForSurvey(ExcelExportConfig(selectedColumns = selectedColumns), surveys).selectedColumns
+        val orderedCols = ExcelColumnOption.entries.filter { it in filteredCols }
             .ifEmpty { listOf(ExcelColumnOption.SPECIES_NAME, ExcelColumnOption.TOTAL_COUNT) }
         val surveyMap = surveys.associateBy { it.id }
         val sb = StringBuilder()
@@ -339,7 +427,19 @@ object ExcelExporter {
                         cols.add(obs.longitude)
                     }
                     ExcelColumnOption.ELEVATION -> cols.add(obs.elevationMeters)
-                    ExcelColumnOption.MORPHOMETRICS -> cols.add(obs.morphometrics.entries.joinToString(";") { "${it.key}:${it.value}" })
+                    ExcelColumnOption.MORPHOMETRICS -> {
+                        val morphText = if (obs.individualRecords.isNotEmpty()) {
+                            obs.individualRecords.mapIndexed { idx, row ->
+                                val traits = row.entries
+                                    .filter { !it.key.startsWith("_") && it.value.isNotBlank() }
+                                    .joinToString("/") { "${it.key}:${it.value}" }
+                                "#${idx + 1} $traits"
+                            }.joinToString(" | ")
+                        } else {
+                            obs.morphometrics.entries.joinToString(";") { "${it.key}:${it.value}" }
+                        }
+                        cols.add(morphText)
+                    }
                     ExcelColumnOption.OBSERVER -> cols.add(obs.observerName)
                     ExcelColumnOption.PHOTO_FILE -> cols.add(obs.photoFileName)
                     ExcelColumnOption.NOTES -> cols.add(obs.notes)
@@ -368,6 +468,111 @@ object ExcelExporter {
             type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, "生態調查報告 - $scopeTitle")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    fun writeSharedProjectXlsxToStream(
+        outputStream: OutputStream,
+        project: SharedProject,
+        entries: List<SharedEntry>,
+    ) {
+        val exportedAt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
+        val obsEntries = entries.filter { it.entryType == "observation" }
+        val envEntries = entries.filter { it.entryType == "environment" }
+        val sheets = mutableListOf<SheetData>()
+
+        val summaryRows = mutableListOf<List<CellValue>>(
+            listOf(CellValue.Text("共享專案匯出報告", 1), CellValue.Text(project.title, 1)),
+            listOf(CellValue.Text("建立者", 2), CellValue.Text("${project.ownerName} (${project.ownerEmail})")),
+            listOf(CellValue.Text("調查地點", 2), CellValue.Text(project.location)),
+            listOf(CellValue.Text("調查日期", 2), CellValue.Text(project.surveyDate)),
+            listOf(CellValue.Text("主要棲地", 2), CellValue.Text(project.primaryHabitat)),
+            listOf(CellValue.Text("天氣", 2), CellValue.Text(project.weather)),
+            listOf(CellValue.Text("協作成員", 2), CellValue.Text(project.collaboratorEmails.joinToString("、"))),
+            listOf(CellValue.Text("是否公開檢視", 2), CellValue.Text(if (project.isPublicReadable) "是" else "否")),
+            listOf(CellValue.Text("生物觀察筆數", 2), CellValue.Num(obsEntries.size.toDouble())),
+            listOf(CellValue.Text("環境記錄筆數", 2), CellValue.Num(envEntries.size.toDouble())),
+            listOf(CellValue.Text("匯出時間", 2), CellValue.Text(exportedAt)),
+            listOf(CellValue.Text("共同備註", 2), CellValue.Text(project.notes)),
+        )
+        sheets.add(SheetData("共享專案摘要", listOf(20.0, 42.0), summaryRows))
+
+        val obsRows = mutableListOf<List<CellValue>>(
+            listOf(
+                CellValue.Text("紀錄時間", 1),
+                CellValue.Text("貢獻者", 1),
+                CellValue.Text("類群", 1),
+                CellValue.Text("物種名稱", 1),
+                CellValue.Text("學名", 1),
+                CellValue.Text("數量", 1),
+                CellValue.Text("行為", 1),
+                CellValue.Text("棲地", 1),
+                CellValue.Text("性質測量", 1),
+                CellValue.Text("備註", 1),
+            )
+        )
+        obsEntries.forEach { e ->
+            obsRows.add(
+                listOf(
+                    CellValue.Text(e.observedAtText),
+                    CellValue.Text(e.authorName),
+                    CellValue.Text(e.taxonGroup),
+                    CellValue.Text(e.speciesName),
+                    CellValue.Text(e.scientificName),
+                    CellValue.Num(e.totalCount.toDouble()),
+                    CellValue.Text(e.primaryBehavior),
+                    CellValue.Text(e.habitat),
+                    CellValue.Text(e.morphometrics.entries.joinToString("；") { "${it.key}:${it.value}" }),
+                    CellValue.Text(e.notes),
+                )
+            )
+        }
+        sheets.add(SheetData("生物觀察明細", listOf(18.0, 14.0, 12.0, 16.0, 22.0, 8.0, 12.0, 14.0, 24.0, 26.0), obsRows))
+
+        if (envEntries.isNotEmpty()) {
+            val envRows = mutableListOf<List<CellValue>>(
+                listOf(
+                    CellValue.Text("紀錄時間", 1),
+                    CellValue.Text("貢獻者", 1),
+                    CellValue.Text("水質項目", 1),
+                    CellValue.Text("底質項目", 1),
+                    CellValue.Text("備註", 1),
+                )
+            )
+            envEntries.forEach { e ->
+                envRows.add(
+                    listOf(
+                        CellValue.Text(e.observedAtText),
+                        CellValue.Text(e.authorName),
+                        CellValue.Text(e.waterValues.entries.joinToString("；") { "${it.key}:${it.value}" }),
+                        CellValue.Text(e.substrateValues.entries.joinToString("；") { "${it.key}:${it.value}" }),
+                        CellValue.Text(e.notes),
+                    )
+                )
+            }
+            sheets.add(SheetData("環境資料明細", listOf(18.0, 14.0, 32.0, 32.0, 26.0), envRows))
+        }
+
+        outputStream.write(buildXlsxBytes(sheets))
+        outputStream.flush()
+    }
+
+    fun createShareSharedProjectExcelIntent(
+        context: Context,
+        project: SharedProject,
+        entries: List<SharedEntry>,
+    ): Intent {
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(exportDir, defaultExcelFileName("共享_${project.title}"))
+        file.outputStream().use { out ->
+            writeSharedProjectXlsxToStream(out, project, entries)
+        }
+        val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "共享生態調查報告 - ${project.title}")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }

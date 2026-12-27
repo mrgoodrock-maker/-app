@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,10 +49,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.data.AppUpdater
+import com.example.data.EBirdApi
 import com.example.data.TaicolApi
 import com.example.data.TaicolSpecies
+import com.example.ui.components.AttributedSpeciesPhoto
 import com.example.ui.components.FieldBadge
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+
+private enum class SpeciesSourceFilter(val label: String) {
+    ALL("全部"),
+    TAICOL("TaiCOL"),
+    EBIRD("eBird"),
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -62,33 +72,58 @@ fun SpeciesLookupContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var sourceFilter by remember { mutableStateOf(SpeciesSourceFilter.ALL) }
     var query by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
     var isOnlineResult by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf(TaicolApi.localSearch("")) }
     var selectedSpecies by remember { mutableStateOf<TaicolSpecies?>(null) }
 
-    fun performSearch() {
+    fun loadDefaultForSource(source: SpeciesSourceFilter) {
+        isOnlineResult = false
+        results = when (source) {
+            SpeciesSourceFilter.ALL -> {
+                (TaicolApi.localSearch("") + EBirdApi.taiwanBirdFallback.map { it.toTaicolSpecies() })
+                    .distinctBy { it.scientificName.lowercase().ifBlank { it.commonName } }
+            }
+            SpeciesSourceFilter.TAICOL -> TaicolApi.localSearch("")
+            SpeciesSourceFilter.EBIRD -> EBirdApi.taiwanBirdFallback.map { it.toTaicolSpecies() }
+        }
+    }
+
+    fun performSearch(targetSource: SpeciesSourceFilter = sourceFilter) {
         val q = query.trim()
         if (q.isEmpty()) {
-            results = TaicolApi.localSearch("")
-            isOnlineResult = false
+            loadDefaultForSource(targetSource)
             return
         }
         isSearching = true
         scope.launch {
-            val (items, fromOnline) = TaicolApi.searchSpecies(q)
+            val taicolDef = async<Pair<List<TaicolSpecies>, Boolean>> {
+                if (targetSource == SpeciesSourceFilter.EBIRD) Pair(emptyList<TaicolSpecies>(), false)
+                else TaicolApi.searchSpecies(q)
+            }
+            val ebirdDef = async<Pair<List<TaicolSpecies>, Boolean>> {
+                if (targetSource == SpeciesSourceFilter.TAICOL) Pair(emptyList<TaicolSpecies>(), false)
+                else EBirdApi.searchBirds(q).let { (list, online) ->
+                    list.map { it.toTaicolSpecies() } to online
+                }
+            }
+            val (taicolItems, taicolOnline) = taicolDef.await()
+            val (ebirdItems, ebirdOnline) = ebirdDef.await()
+            val merged = (taicolItems + ebirdItems)
+                .distinctBy { "${it.sourceDatabase}_${it.scientificName.lowercase()}_${it.commonName}" }
             isSearching = false
-            isOnlineResult = fromOnline
-            results = items
-            if (!fromOnline && items.isEmpty()) {
+            isOnlineResult = taicolOnline || ebirdOnline
+            results = merged
+            if (!isOnlineResult && merged.isEmpty()) {
                 onNotify("離線名錄找不到「$q」，請確認網路連線後再試", true)
             }
         }
     }
 
     LaunchedEffect(Unit) {
-        results = TaicolApi.localSearch("")
+        loadDefaultForSource(sourceFilter)
     }
 
     Column(
@@ -105,24 +140,24 @@ fun SpeciesLookupContent(
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "臺灣物種名錄查詢（TaiCOL）",
+                    text = "物種查詢（TaiCOL 臺灣物種名錄 + eBird）",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 Text(
-                    text = "輸入中文俗名或學名即可線上查詢 TBN/TaiCOL 分類與保育資訊，離線時自動改用內建常用臺灣物種參考名錄。",
+                    text = "整合 TaiCOL / TBN 與 eBird 鳥類名錄查詢，並自動帶入 iNaturalist / Wikimedia 真實授權生物照片與出處標註。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                 )
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     FieldBadge(
-                        text = if (isOnlineResult) "TaiCOL / TBN 線上即時結果" else "內建參考名錄（離線可用）",
+                        text = if (isOnlineResult) "線上即時名錄" else "內建參考名錄（離線可用）",
                         containerColor = MaterialTheme.colorScheme.surface,
                         contentColor = MaterialTheme.colorScheme.primary,
                     )
@@ -134,9 +169,38 @@ fun SpeciesLookupContent(
                     ) {
                         Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("官網", style = MaterialTheme.typography.labelSmall)
+                        Text("TaiCOL", style = MaterialTheme.typography.labelSmall)
+                    }
+                    OutlinedButton(
+                        onClick = { AppUpdater.openDownloadPage(context, "https://ebird.org/region/TW") },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("eBird", style = MaterialTheme.typography.labelSmall)
                     }
                 }
+            }
+        }
+
+        // Database Source Filter Chips
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SpeciesSourceFilter.entries.forEach { src ->
+                FilterChip(
+                    selected = sourceFilter == src,
+                    onClick = {
+                        sourceFilter = src
+                        selectedSpecies = null
+                        if (query.isBlank()) loadDefaultForSource(src) else performSearch(src)
+                    },
+                    label = { Text(src.label) },
+                    modifier = Modifier.testTag("species_source_${src.name.lowercase()}"),
+                )
             }
         }
 
@@ -148,15 +212,14 @@ fun SpeciesLookupContent(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("輸入俗名或學名，如：藍鵲、澤蟹、Geothelphusa") },
+                placeholder = { Text("輸入俗名、英文名或學名，如：藍鵲、黑臉琵鷺、Urocissa") },
                 singleLine = true,
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = if (query.isNotEmpty()) {
                     {
                         IconButton(onClick = {
                             query = ""
-                            results = TaicolApi.localSearch("")
-                            isOnlineResult = false
+                            loadDefaultForSource(sourceFilter)
                         }) {
                             Icon(Icons.Outlined.Close, contentDescription = "清除")
                         }
@@ -199,8 +262,14 @@ fun SpeciesLookupContent(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    AttributedSpeciesPhoto(
+                        scientificName = sp.scientificName,
+                        commonName = sp.commonName,
+                        height = 200.dp,
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -218,8 +287,16 @@ fun SpeciesLookupContent(
                     }
 
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FieldBadge(sp.taxonGroup, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-                        if (sp.taicolTaxonId.isNotBlank()) {
+                        val isEbird = sp.sourceDatabase.equals("eBird", ignoreCase = true)
+                        FieldBadge(
+                            text = if (isEbird) "eBird" else "TaiCOL",
+                            containerColor = if (isEbird) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = if (isEbird) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        FieldBadge(sp.taxonGroup, MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface)
+                        if (sp.ebirdSpeciesCode.isNotBlank()) {
+                            FieldBadge("代碼: ${sp.ebirdSpeciesCode}", MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface)
+                        } else if (sp.taicolTaxonId.isNotBlank()) {
                             FieldBadge("ID: ${sp.taicolTaxonId}", MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface)
                         }
                         if (sp.endemism.isNotBlank()) {
@@ -264,7 +341,7 @@ fun SpeciesLookupContent(
                         ) {
                             Icon(Icons.Outlined.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("TaiCOL")
+                            Text(if (sp.sourceDatabase.equals("eBird", ignoreCase = true)) "eBird" else "TaiCOL")
                         }
                     }
                 }
@@ -279,14 +356,20 @@ fun SpeciesLookupContent(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "查無符合的物種，請嘗試其他關鍵字或直接開啟 TaiCOL 官網。",
+                    text = "查無符合的物種，請嘗試其他關鍵字或直接開啟 TaiCOL / eBird 官網。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(20.dp),
                 )
             }
         } else {
+            Text(
+                text = "共顯示 ${results.size} 筆物種（點選卡片檢視大圖與來源出處）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             results.forEach { sp ->
+                val isEbird = sp.sourceDatabase.equals("eBird", ignoreCase = true)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -298,17 +381,28 @@ fun SpeciesLookupContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        AttributedSpeciesPhoto(
+                            scientificName = sp.scientificName,
+                            commonName = sp.commonName,
+                            height = 64.dp,
+                            compact = true,
+                            modifier = Modifier.width(64.dp),
+                        )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(sp.commonName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                FieldBadge(sp.taxonGroup, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                                FieldBadge(
+                                    text = if (isEbird) "eBird" else sp.taxonGroup,
+                                    containerColor = if (isEbird) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = if (isEbird) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
                             }
                             if (sp.scientificName.isNotBlank()) {
                                 Text(
@@ -316,6 +410,13 @@ fun SpeciesLookupContent(
                                     style = MaterialTheme.typography.bodySmall,
                                     fontStyle = FontStyle.Italic,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (sp.family.isNotBlank() || sp.endemism.isNotBlank()) {
+                                Text(
+                                    text = listOf(sp.family, sp.endemism).filter { it.isNotBlank() }.joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                                 )
                             }
                         }
@@ -333,3 +434,4 @@ fun SpeciesLookupContent(
         }
     }
 }
+

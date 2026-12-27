@@ -15,17 +15,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,19 +47,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.EnvironmentalRecord
+import com.example.data.ExcelExporter
 import com.example.data.Observation
 import com.example.data.SharedEntry
 import com.example.data.SharedProject
 import com.example.data.SurveyProject
 import com.example.ui.components.FieldBadge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,7 +90,10 @@ fun SharedHubContent(
     onAddSharedObservation: (String, String, String, String, Int, String, String, String, String) -> Unit,
     onDeleteSharedProject: (String) -> Unit,
     onDeleteSharedEntry: (String, String) -> Unit,
+    onNotify: (String, Boolean) -> Unit = { _, _ -> },
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showPublishDialog by remember { mutableStateOf(false) }
     var showAddEntryDialog by remember { mutableStateOf(false) }
     var editingProjectInfo by remember { mutableStateOf<SharedProject?>(null) }
@@ -86,6 +101,28 @@ fun SharedHubContent(
 
     val activeProject = remember(sharedProjects, selectedProjectId) {
         sharedProjects.firstOrNull { it.id == selectedProjectId }
+    }
+
+    val saveSharedExcelLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri ->
+        val project = activeProject ?: return@rememberLauncherForActivityResult
+        if (uri != null) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            ExcelExporter.writeSharedProjectXlsxToStream(out, project, sharedEntries)
+                        } ?: error("無法開啟目標檔案")
+                    }
+                }
+                res.onSuccess {
+                    onNotify("已匯出共享專案「${project.title}」Excel 報表", false)
+                }.onFailure { err ->
+                    onNotify("匯出失敗：${err.localizedMessage ?: "未知錯誤"}", true)
+                }
+            }
+        }
     }
 
     Column(
@@ -207,6 +244,55 @@ fun SharedHubContent(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("編輯專案")
                             }
+                        }
+                    }
+
+                    // Export Shared Project to Excel (.xlsx) & Share
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = {
+                                saveSharedExcelLauncher.launch(
+                                    ExcelExporter.defaultExcelFileName("共享_${activeProject.title}")
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .height(48.dp)
+                                .testTag("export_shared_excel_button"),
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("匯出 Excel")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            ExcelExporter.createShareSharedProjectExcelIntent(
+                                                context,
+                                                activeProject,
+                                                sharedEntries,
+                                            )
+                                        }
+                                    }
+                                    res.onSuccess { intent ->
+                                        context.startActivity(Intent.createChooser(intent, "分享共享專案 Excel 報表"))
+                                    }.onFailure { err ->
+                                        onNotify("無法分享：${err.localizedMessage ?: "未知錯誤"}", true)
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("share_shared_excel_button"),
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("分享報表")
                         }
                     }
 

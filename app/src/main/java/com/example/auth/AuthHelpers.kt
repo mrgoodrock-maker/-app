@@ -235,7 +235,7 @@ fun AuthScreen(
         ) {
             AsyncImage(
                 model = R.drawable.img_auth_hero,
-                contentDescription = "台灣亞熱帶山林步道晨霧風景",
+                contentDescription = "臺灣亞熱帶山林步道晨霧風景",
                 placeholder = previewPainter,
                 error = previewPainter,
                 contentScale = ContentScale.Crop,
@@ -328,7 +328,7 @@ fun AuthScreen(
                         AuthFeatureRow(
                             icon = Icons.Outlined.Forest,
                             title = "快速物種與數量登記",
-                            subtitle = "支援台灣常見物種選單、分類標籤與大按鈕計數器",
+                            subtitle = "支援臺灣常見物種選單、分類標籤與大按鈕計數器",
                         )
                         AuthFeatureRow(
                             icon = Icons.Outlined.BarChart,

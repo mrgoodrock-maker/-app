@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.EnvironmentalRecord
+import com.example.data.ForumComment
+import com.example.data.ForumPost
 import com.example.data.Observation
 import com.example.data.SharedEntry
 import com.example.data.SharedProject
@@ -40,6 +42,9 @@ fun ExploreScreen(
     sharedProjects: List<SharedProject>,
     selectedSharedProjectId: String?,
     sharedEntries: List<SharedEntry>,
+    forumPosts: List<ForumPost>,
+    selectedForumPostId: String?,
+    forumComments: List<ForumComment>,
     availableBehaviors: List<String>,
     availableHabitats: List<String>,
     isSaving: Boolean,
@@ -54,13 +59,20 @@ fun ExploreScreen(
     onAddSharedObservation: (String, String, String, String, Int, String, String, String, String) -> Unit,
     onDeleteSharedProject: (String) -> Unit,
     onDeleteSharedEntry: (String, String) -> Unit,
+    onSelectForumPost: (String?) -> Unit,
+    onCreateForumPost: (String, String, String) -> Unit,
+    onDeleteForumPost: (String) -> Unit,
+    onToggleForumPostReaction: (String, String) -> Unit,
+    onAddForumComment: (String, String) -> Unit,
+    onDeleteForumComment: (String, String) -> Unit,
+    onToggleForumCommentReaction: (String, String, String) -> Unit,
     onNotify: (String, Boolean) -> Unit,
 ) {
     var subTab by remember { mutableIntStateOf(0) }
     val tabs = if (appLanguage == "en") {
-        listOf("Records", "TaiCOL", "Photos", "Shared")
+        listOf("Records", "Species", "Photos", "Shared", "Forum")
     } else {
-        listOf("記錄清單", "物種查詢", "照片庫", "共享平台")
+        listOf("記錄清單", "物種查詢", "照片庫", "共享平台", "討論區")
     }
 
     Column(
@@ -141,9 +153,32 @@ fun ExploreScreen(
                         onAddSharedObservation = onAddSharedObservation,
                         onDeleteSharedProject = onDeleteSharedProject,
                         onDeleteSharedEntry = onDeleteSharedEntry,
+                        onNotify = onNotify,
+                    )
+                }
+            }
+            4 -> LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 104.dp),
+            ) {
+                item {
+                    ForumContent(
+                        currentUserId = currentUserId,
+                        posts = forumPosts,
+                        selectedPostId = selectedForumPostId,
+                        comments = forumComments,
+                        isSaving = isSaving,
+                        onSelectPost = onSelectForumPost,
+                        onCreatePost = onCreateForumPost,
+                        onDeletePost = onDeleteForumPost,
+                        onTogglePostReaction = onToggleForumPostReaction,
+                        onAddComment = onAddForumComment,
+                        onDeleteComment = onDeleteForumComment,
+                        onToggleCommentReaction = onToggleForumCommentReaction,
                     )
                 }
             }
         }
     }
 }
+

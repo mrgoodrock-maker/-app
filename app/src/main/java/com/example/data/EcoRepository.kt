@@ -43,6 +43,9 @@ class EcoRepository(
     private fun sharedProjectsRef() =
         db.collection("sharedProjects")
 
+    private fun forumPostsRef() =
+        db.collection("forumPosts")
+
     fun observePreferences(expectedUid: String): Flow<UserPreferences> = flow {
         val uid = requireUserId()
         check(uid == expectedUid) { "登入帳號已變更。" }
@@ -417,6 +420,7 @@ class EcoRepository(
         longitude: String,
         elevationMeters: String,
         morphometrics: Map<String, String> = emptyMap(),
+        individualRecords: List<Map<String, String>> = emptyList(),
         observerName: String = "",
         notes: String,
         photoLocalPath: String,
@@ -452,6 +456,20 @@ class EcoRepository(
                 .take(30)
                 .associate { it.key.trim().take(40) to it.value.trim().take(40) }
 
+            val normalizedIndividuals: List<Map<String, String>> = individualRecords
+                .map { row ->
+                    row.entries
+                        .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+                        .take(32)
+                        .associate { (k, v) ->
+                            val cleanKey = k.trim().take(40)
+                            val maxValLen = if (cleanKey == "_photoLocalPath") 500 else if (cleanKey == "_photoFileName") 160 else 60
+                            cleanKey to v.trim().take(maxValLen)
+                        }
+                }
+                .filter { it.isNotEmpty() }
+                .take(50)
+
             val baseFields = mutableMapOf<String, Any>(
                 "surveyId" to surveyId,
                 "surveyTitle" to cleanSurveyTitle,
@@ -469,6 +487,7 @@ class EcoRepository(
                 "longitude" to longitude.trim().take(30),
                 "elevationMeters" to elevationMeters.trim().take(20),
                 "morphometrics" to normalizedMorpho,
+                "individualRecords" to normalizedIndividuals,
                 "observerName" to observerName.trim().take(60),
                 "notes" to notes.trim().take(1000),
                 "photoLocalPath" to photoLocalPath.trim().take(500),
@@ -809,6 +828,223 @@ class EcoRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // Public Discussion Forum
+    fun observeForumPosts(): Flow<List<ForumPost>> = flow {
+        requireUserId()
+        emitAll(
+            forumPostsRef()
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        ForumPost::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { emit(emptyList()) }
+        )
+    }
+
+    fun observeForumComments(postId: String): Flow<List<ForumComment>> = flow {
+        requireUserId()
+        if (postId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            forumPostsRef().document(postId).collection("comments")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        ForumComment::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ).sortedBy { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { emit(emptyList()) }
+        )
+    }
+
+    suspend fun createForumPost(
+        authorName: String,
+        authorEmail: String,
+        category: String,
+        title: String,
+        content: String,
+    ): Result<String> {
+        val path = "forumPosts"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(120)
+            val cleanContent = content.trim().take(3000)
+            require(cleanTitle.isNotEmpty()) { "請輸入討論主題標題。" }
+            require(cleanContent.isNotEmpty()) { "請輸入討論內容。" }
+            val docRef = forumPostsRef().document()
+            docRef.set(
+                mapOf(
+                    "authorId" to uid,
+                    "authorName" to authorName.trim().ifBlank { "生態夥伴" }.take(80),
+                    "authorEmail" to authorEmail.trim().lowercase().take(120),
+                    "category" to category.trim().ifBlank { "生態觀察" }.take(30),
+                    "title" to cleanTitle,
+                    "content" to cleanContent,
+                    "reactions" to emptyMap<String, List<String>>(),
+                    "commentCount" to 0L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteForumPost(postId: String): Result<Unit> {
+        val path = "forumPosts/$postId"
+        return try {
+            requireUserId()
+            forumPostsRef().document(postId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addForumComment(
+        postId: String,
+        authorName: String,
+        content: String,
+    ): Result<String> {
+        val path = "forumPosts/$postId/comments"
+        return try {
+            val uid = requireUserId()
+            val cleanContent = content.trim().take(1500)
+            require(postId.isNotBlank()) { "缺少討論主題 ID。" }
+            require(cleanContent.isNotEmpty()) { "請輸入留言內容。" }
+            val postRef = forumPostsRef().document(postId)
+            val commentRef = postRef.collection("comments").document()
+            val batch = db.batch()
+            batch.set(
+                commentRef,
+                mapOf(
+                    "postId" to postId,
+                    "authorId" to uid,
+                    "authorName" to authorName.trim().ifBlank { "生態夥伴" }.take(80),
+                    "content" to cleanContent,
+                    "reactions" to emptyMap<String, List<String>>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.update(
+                postRef,
+                mapOf(
+                    "commentCount" to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.commit().await()
+            Result.success(commentRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteForumComment(postId: String, commentId: String): Result<Unit> {
+        val path = "forumPosts/$postId/comments/$commentId"
+        return try {
+            requireUserId()
+            val postRef = forumPostsRef().document(postId)
+            val commentRef = postRef.collection("comments").document(commentId)
+            db.runTransaction { tx ->
+                val postSnap = tx.get(postRef)
+                val currentCount = postSnap.getLong("commentCount") ?: 0L
+                tx.delete(commentRef)
+                if (currentCount > 0L) {
+                    tx.update(
+                        postRef,
+                        mapOf(
+                            "commentCount" to (currentCount - 1L),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleForumPostReaction(postId: String, emoji: String): Result<Unit> {
+        val path = "forumPosts/$postId"
+        return try {
+            val uid = requireUserId()
+            val postRef = forumPostsRef().document(postId)
+            db.runTransaction { tx ->
+                val snap = tx.get(postRef)
+                @Suppress("UNCHECKED_CAST")
+                val current = (snap.get("reactions") as? Map<String, List<String>>)?.toMutableMap() ?: mutableMapOf()
+                val users = (current[emoji].orEmpty()).toMutableList()
+                if (uid in users) users.remove(uid) else users.add(uid)
+                if (users.isEmpty()) current.remove(emoji) else current[emoji] = users.distinct()
+                tx.update(
+                    postRef,
+                    mapOf(
+                        "reactions" to current,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleForumCommentReaction(postId: String, commentId: String, emoji: String): Result<Unit> {
+        val path = "forumPosts/$postId/comments/$commentId"
+        return try {
+            val uid = requireUserId()
+            val commentRef = forumPostsRef().document(postId).collection("comments").document(commentId)
+            db.runTransaction { tx ->
+                val snap = tx.get(commentRef)
+                @Suppress("UNCHECKED_CAST")
+                val current = (snap.get("reactions") as? Map<String, List<String>>)?.toMutableMap() ?: mutableMapOf()
+                val users = (current[emoji].orEmpty()).toMutableList()
+                if (uid in users) users.remove(uid) else users.add(uid)
+                if (users.isEmpty()) current.remove(emoji) else current[emoji] = users.distinct()
+                tx.update(
+                    commentRef,
+                    mapOf(
+                        "reactions" to current,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

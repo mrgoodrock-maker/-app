@@ -65,6 +65,7 @@ import coil.compose.AsyncImage
 import com.example.data.Observation
 import com.example.data.PhotoStorage
 import com.example.data.SurveyProject
+import com.example.ui.components.AttributedSpeciesPhoto
 import com.example.ui.components.EcoEmptyState
 import com.example.ui.components.FieldBadge
 import com.example.ui.components.SectionHeader
@@ -269,6 +270,13 @@ fun RecordsScreen(
                             .height(220.dp)
                             .clip(RoundedCornerShape(18.dp)),
                     )
+                } else {
+                    AttributedSpeciesPhoto(
+                        scientificName = obs.scientificName,
+                        commonName = obs.speciesName,
+                        height = 200.dp,
+                        badgePrefix = "參考照｜",
+                    )
                 }
 
                 Row(
@@ -337,7 +345,58 @@ fun RecordsScreen(
                     }
                 }
 
-                if (obs.morphometrics.isNotEmpty()) {
+                if (obs.individualRecords.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "多筆個體性質測量（共 ${obs.individualRecords.size} 筆個體）",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                            obs.individualRecords.forEachIndexed { idx, row ->
+                                val traits = row.entries
+                                    .filter { !it.key.startsWith("_") && it.value.isNotBlank() }
+                                    .joinToString(" · ") { "${it.key}: ${it.value}" }
+                                val rowPhoto = remember(row["_photoLocalPath"]) {
+                                    PhotoStorage.existingFile(row["_photoLocalPath"].orEmpty())
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FieldBadge(
+                                        text = "#${idx + 1}",
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                    Text(
+                                        text = traits.ifBlank { "僅附照片" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (rowPhoto != null) {
+                                        AsyncImage(
+                                            model = rowPhoto,
+                                            contentDescription = "個體 #${idx + 1} 照片",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(8.dp)),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (obs.morphometrics.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -482,20 +541,14 @@ private fun ObservationCard(
                         .clip(RoundedCornerShape(14.dp)),
                 )
             } else {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                    modifier = Modifier.size(68.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (obs.photoFileName.isNotBlank()) Icons.Outlined.PhotoCamera else Icons.Outlined.Forest,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
-                }
+                AttributedSpeciesPhoto(
+                    scientificName = obs.scientificName,
+                    commonName = obs.speciesName,
+                    height = 68.dp,
+                    compact = true,
+                    badgePrefix = "參考|",
+                    modifier = Modifier.width(68.dp),
+                )
             }
 
             Column(

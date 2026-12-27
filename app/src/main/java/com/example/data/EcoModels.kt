@@ -84,6 +84,7 @@ data class Observation(
     val longitude: String = "",
     val elevationMeters: String = "",
     val morphometrics: Map<String, String> = emptyMap(),
+    val individualRecords: List<Map<String, String>> = emptyList(),
     val observerName: String = "",
     val notes: String = "",
     val photoLocalPath: String = "",
@@ -176,6 +177,48 @@ data class SharedEntry(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
+
+enum class ChartType(val labelZh: String, val labelEn: String) {
+    BAR("條狀圖", "Bar"),
+    LINE("折線圖", "Line"),
+    PIE("圓餅圖", "Pie");
+
+    fun label(lang: String): String = if (lang == "en") labelEn else labelZh
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ForumPost(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorEmail: String = "",
+    val category: String = "生態觀察",
+    val title: String = "",
+    val content: String = "",
+    val reactions: Map<String, List<String>> = emptyMap(),
+    val commentCount: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ForumComment(
+    @DocumentId val id: String = "",
+    val postId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val content: String = "",
+    val reactions: Map<String, List<String>> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+object ForumCatalog {
+    val categories = listOf("生態觀察", "物種辨識", "調查方法", "設備交流", "問題討論")
+    val reactionEmojis = listOf("👍", "🌿", "🐦", "❤️", "😮")
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -305,6 +348,21 @@ data class ChangelogEntry(
 object EcoChangelog {
     val entries = listOf(
         ChangelogEntry(
+            version = "v1.3.0",
+            date = "2026-12-26",
+            summary = "真實生物照片與出處、多筆個體測量矩陣、eBird 資料庫、圖表切換與公開討論區",
+            items = listOf(
+                "新增" to "物種查詢串接 iNaturalist / Wikimedia 真實生物照片，並於照片內標註來源與授權",
+                "新增" to "物種查詢資料庫擴充支援 eBird（含中文名、英文名、學名、物種代碼與連結）",
+                "新增" to "性質測量改為多筆個體矩陣輸入（X 軸為性質欄位、Y 軸為個體列），每位個體旁皆附獨立拍照／選圖按鍵",
+                "新增" to "分析圖表支援自訂切換「條狀圖」、「折線圖」及「圓餅圖」",
+                "新增" to "共享資料平台專案支援一鍵匯出成 Excel（.xlsx）與分享",
+                "新增" to "全新「公開討論區」：支援發布主題、留言討論及表情圖案回饋",
+                "優化" to "專案中停用的快速記錄欄位，將於儲存、統計分析與 Excel 匯出時自動排除",
+                "優化" to "內建臺灣常見物種參考名錄擴充至 60 種，並全站統一用字為「臺灣」",
+            ),
+        ),
+        ChangelogEntry(
             version = "v1.2.0",
             date = "2026-12-26",
             summary = "全面升級為專業田野調查平台：TaiCOL 查詢、環境水質底質、照片庫與共享協作",
@@ -315,7 +373,7 @@ object EcoChangelog {
                 "新增" to "照片資料庫：依地點、類群、物種分資料夾，支援標準化檔名與匯出至 Google 雲端硬碟",
                 "新增" to "共享資料平台：可分享專案給指定 Email 協作者或公開檢視並共同編輯",
                 "新增" to "設定分頁重構為分頁式／折疊式介面，新增語言（繁中／English）、背景主題色與文字大小",
-                "新增" to "首頁加入開發者資訊（黃適群 / mr.goodrock@gmail.com）與動態自然背景登入頁",
+                "新增" to "首頁加入開發者資訊（黃適群 / mr.goodrock@gmail.com）",
             ),
         ),
         ChangelogEntry(
@@ -337,7 +395,7 @@ object EcoChangelog {
             summary = "「生態誌」正式初版發布",
             items = listOf(
                 "新增" to "Google 帳號登入隔離與雲端 Firestore 離線暫存同步",
-                "新增" to "多調查專案管理、快速物種記錄、台灣常見物種選單與數量計數器",
+                "新增" to "多調查專案管理、快速物種記錄、臺灣常見物種選單與數量計數器",
                 "新增" to "單一物種多行為個體數量拆解統計與棲地／微棲地標記",
                 "新增" to "零權限相簿選取與拍照附件功能，縮圖保存於本機安全空間",
                 "新增" to "基礎生態分析圖表與 5 工作表 Excel（.xlsx）／UTF-8 CSV 匯出",
@@ -441,37 +499,77 @@ object EcoCatalog {
         "霧",
     )
 
-    // Expanded TaiCOL-referenced Taiwan common species for instant offline quick-fill
+    // Expanded TaiCOL-referenced Taiwan common species (60 curated records across all 10 taxa)
     val commonSpecies = listOf(
-        SpeciesPreset("台灣藍鵲", "Urocissa caerulea", "鳥類", "t0039990", "Corvidae", "台灣特有", "珍貴稀有保育類"),
+        // 鳥類
+        SpeciesPreset("臺灣藍鵲", "Urocissa caerulea", "鳥類", "t0039990", "Corvidae", "臺灣特有", "珍貴稀有保育類"),
         SpeciesPreset("白頭翁", "Pycnonotus sinensis", "鳥類", "t0040100", "Pycnonotidae", "原生", ""),
         SpeciesPreset("綠繡眼", "Zosterops simplex", "鳥類", "t0040221", "Zosteropidae", "原生", ""),
-        SpeciesPreset("五色鳥", "Psilopogon nuchalis", "鳥類", "t0039512", "Megalaimidae", "台灣特有", ""),
+        SpeciesPreset("五色鳥", "Psilopogon nuchalis", "鳥類", "t0039512", "Megalaimidae", "臺灣特有", ""),
         SpeciesPreset("紅嘴黑鵯", "Hypsipetes leucocephalus", "鳥類", "t0040118", "Pycnonotidae", "原生", ""),
         SpeciesPreset("大冠鷲", "Spilornis cheela", "鳥類", "t0038642", "Accipitridae", "原生", "珍貴稀有保育類"),
         SpeciesPreset("小白鷺", "Egretta garzetta", "鳥類", "t0038495", "Ardeidae", "原生", ""),
         SpeciesPreset("夜鷺", "Nycticorax nycticorax", "鳥類", "t0038509", "Ardeidae", "原生", ""),
         SpeciesPreset("翠鳥", "Alcedo atthis", "鳥類", "t0039398", "Alcedinidae", "原生", ""),
         SpeciesPreset("樹鵲", "Dendrocitta formosae", "鳥類", "t0039977", "Corvidae", "原生", ""),
-        SpeciesPreset("臺灣紫嘯鶇", "Myophonus insularis", "鳥類", "t0040310", "Muscicapidae", "台灣特有", ""),
+        SpeciesPreset("臺灣紫嘯鶇", "Myophonus insularis", "鳥類", "t0040310", "Muscicapidae", "臺灣特有", ""),
         SpeciesPreset("鉛色水鶇", "Phoenicurus fuliginosus", "鳥類", "t0040328", "Muscicapidae", "原生", ""),
-        SpeciesPreset("台灣獼猴", "Macaca cyclopis", "哺乳類", "t0032301", "Cercopithecidae", "台灣特有", ""),
+        SpeciesPreset("黑臉琵鷺", "Platalea minor", "鳥類", "t0038540", "Threskiornithidae", "原生", "瀕臨絕種保育類"),
+        SpeciesPreset("帝雉", "Syrmaticus mikado", "鳥類", "t0038122", "Phasianidae", "臺灣特有", "珍貴稀有保育類"),
+        SpeciesPreset("藍腹鷴", "Lophura swinhoii", "鳥類", "t0038119", "Phasianidae", "臺灣特有", "珍貴稀有保育類"),
+        SpeciesPreset("臺灣畫眉", "Garrulax taewanus", "鳥類", "t0040412", "Leiothrichidae", "臺灣特有", "珍貴稀有保育類"),
+        SpeciesPreset("黃山雀", "Machlolophus holsti", "鳥類", "t0040195", "Paridae", "臺灣特有", "珍貴稀有保育類"),
+        SpeciesPreset("冠羽畫眉", "Yuhina brunneiceps", "鳥類", "t0040455", "Zosteropidae", "臺灣特有", ""),
+        SpeciesPreset("水雉", "Hydrophasianus chirurgus", "鳥類", "t0038882", "Jacanidae", "原生", "珍貴稀有保育類"),
+        SpeciesPreset("領角鴞", "Otus lettia", "鳥類", "t0039150", "Strigidae", "原生", "珍貴稀有保育類"),
+        // 哺乳類
+        SpeciesPreset("臺灣獼猴", "Macaca cyclopis", "哺乳類", "t0032301", "Cercopithecidae", "臺灣特有", ""),
         SpeciesPreset("赤腹松鼠", "Callosciurus erythraeus", "哺乳類", "t0032245", "Sciuridae", "原生", ""),
         SpeciesPreset("山羌", "Muntiacus reevesi", "哺乳類", "t0032350", "Cervidae", "原生", ""),
-        SpeciesPreset("斯文豪氏攀蜥", "Diploderma swinhonis", "兩棲爬蟲", "t0036815", "Agamidae", "台灣特有", ""),
-        SpeciesPreset("臺北樹蛙", "Zhangixalus taipeianus", "兩棲爬蟲", "t0037112", "Rhacophoridae", "台灣特有", ""),
-        SpeciesPreset("莫氏樹蛙", "Zhangixalus moltrechti", "兩棲爬蟲", "t0037108", "Rhacophoridae", "台灣特有", ""),
-        SpeciesPreset("梭德氏赤蛙", "Rana sauteri", "兩棲爬蟲", "t0037041", "Ranidae", "台灣特有", ""),
+        SpeciesPreset("臺灣黑熊", "Ursus thibetanus formosanus", "哺乳類", "t0032402", "Ursidae", "臺灣特有亞種", "瀕臨絕種保育類"),
+        SpeciesPreset("石虎", "Prionailurus bengalensis", "哺乳類", "t0032418", "Felidae", "原生", "瀕臨絕種保育類"),
+        SpeciesPreset("穿山甲", "Manis pentadactyla", "哺乳類", "t0032388", "Manidae", "原生", "珍貴稀有保育類"),
+        SpeciesPreset("臺灣野山羊", "Capricornis swinhoei", "哺乳類", "t0032361", "Bovidae", "臺灣特有", ""),
+        SpeciesPreset("白鼻心", "Paguma larvata", "哺乳類", "t0032411", "Viverridae", "原生", ""),
+        // 兩棲爬蟲
+        SpeciesPreset("斯文豪氏攀蜥", "Diploderma swinhonis", "兩棲爬蟲", "t0036815", "Agamidae", "臺灣特有", ""),
+        SpeciesPreset("臺北樹蛙", "Zhangixalus taipeianus", "兩棲爬蟲", "t0037112", "Rhacophoridae", "臺灣特有", ""),
+        SpeciesPreset("莫氏樹蛙", "Zhangixalus moltrechti", "兩棲爬蟲", "t0037108", "Rhacophoridae", "臺灣特有", ""),
+        SpeciesPreset("梭德氏赤蛙", "Rana sauteri", "兩棲爬蟲", "t0037041", "Ranidae", "臺灣特有", ""),
         SpeciesPreset("拉都希氏赤蛙", "Hylarana latouchii", "兩棲爬蟲", "t0037025", "Ranidae", "原生", ""),
-        SpeciesPreset("台灣馬口魚", "Candidia barbata", "魚類", "t0034210", "Xenocyprididae", "台灣特有", ""),
+        SpeciesPreset("翡翠樹蛙", "Zhangixalus prasinatus", "兩棲爬蟲", "t0037110", "Rhacophoridae", "臺灣特有", "其他應予保育"),
+        SpeciesPreset("諸羅樹蛙", "Zhangixalus arvalis", "兩棲爬蟲", "t0037101", "Rhacophoridae", "臺灣特有", "珍貴稀有保育類"),
+        SpeciesPreset("盤古蟾蜍", "Bufo bankorensis", "兩棲爬蟲", "t0036988", "Bufonidae", "臺灣特有", ""),
+        SpeciesPreset("草花蛇", "Fowlea flavipunctatus", "兩棲爬蟲", "t0036895", "Colubridae", "原生", ""),
+        SpeciesPreset("柴棺龜", "Mauremys mutica", "兩棲爬蟲", "t0036781", "Geoemydidae", "原生", "珍貴稀有保育類"),
+        // 魚類
+        SpeciesPreset("臺灣馬口魚", "Candidia barbata", "魚類", "t0034210", "Xenocyprididae", "臺灣特有", ""),
         SpeciesPreset("臺灣鏟頜魚", "Onychostoma barbatulum", "魚類", "t0034185", "Cyprinidae", "原生", ""),
-        SpeciesPreset("台灣澤蟹", "Geothelphusa albogilva", "甲殼類", "t0028114", "Potamidae", "台灣特有", ""),
-        SpeciesPreset("拉氏清溪蟹", "Candidiopotamon rathbuni", "甲殼類", "t0028132", "Potamidae", "台灣特有", ""),
+        SpeciesPreset("櫻花鉤吻鮭", "Oncorhynchus masou formosanus", "魚類", "t0034011", "Salmonidae", "臺灣特有亞種", "瀕臨絕種保育類"),
+        SpeciesPreset("臺灣石𩼧", "Acrossocheilus paradoxus", "魚類", "t0034192", "Cyprinidae", "臺灣特有", ""),
+        SpeciesPreset("粗首馬口鱲", "Opsariichthys pachycephalus", "魚類", "t0034218", "Xenocyprididae", "臺灣特有", ""),
+        SpeciesPreset("短吻紅斑吻鰕虎", "Rhinogobius rubromaculatus", "魚類", "t0034552", "Gobiidae", "臺灣特有", ""),
+        // 甲殼類
+        SpeciesPreset("臺灣澤蟹", "Geothelphusa albogilva", "甲殼類", "t0028114", "Potamidae", "臺灣特有", ""),
+        SpeciesPreset("拉氏清溪蟹", "Candidiopotamon rathbuni", "甲殼類", "t0028132", "Potamidae", "臺灣特有", ""),
         SpeciesPreset("多齒新米蝦", "Neocaridina denticulata", "甲殼類", "t0028201", "Atyidae", "原生", ""),
-        SpeciesPreset("斯文豪氏大蝸牛", "Nesiohelix swinhoei", "軟體動物", "t0026401", "Camaenidae", "台灣特有", ""),
+        SpeciesPreset("大和米蝦", "Caridina multidentata", "甲殼類", "t0028215", "Atyidae", "原生", ""),
+        SpeciesPreset("黃灰澤蟹", "Geothelphusa albogilva", "甲殼類", "t0028116", "Potamidae", "臺灣特有", ""),
+        // 軟體動物
+        SpeciesPreset("斯文豪氏大蝸牛", "Nesiohelix swinhoei", "軟體動物", "t0026401", "Camaenidae", "臺灣特有", ""),
+        SpeciesPreset("臺灣青山蝸牛", "Leptopoma nitidum", "軟體動物", "t0026430", "Cyclophoridae", "原生", ""),
+        // 昆蟲
         SpeciesPreset("青帶鳳蝶", "Graphium sarpedon", "昆蟲", "t0019112", "Papilionidae", "原生", ""),
         SpeciesPreset("大鳳蝶", "Papilio memnon", "昆蟲", "t0019145", "Papilionidae", "原生", ""),
+        SpeciesPreset("紫斑蝶", "Euploea tulliolus", "昆蟲", "t0019412", "Nymphalidae", "原生", ""),
+        SpeciesPreset("臺灣寬尾鳳蝶", "Papilio maraho", "昆蟲", "t0019122", "Papilionidae", "臺灣特有", "瀕臨絕種保育類"),
+        SpeciesPreset("黑脈樺斑蝶", "Danaus genutia", "昆蟲", "t0019401", "Nymphalidae", "原生", ""),
+        // 無脊椎
+        SpeciesPreset("人面蜘蛛", "Nephila pilipes", "無脊椎", "t0023102", "Araneidae", "原生", ""),
+        // 植物
         SpeciesPreset("杜虹花", "Callicarpa formosana", "植物", "t0008112", "Lamiaceae", "原生", ""),
         SpeciesPreset("筆筒樹", "Sphaeropteris lepifera", "植物", "t0001205", "Cyatheaceae", "原生", ""),
+        SpeciesPreset("臺灣紅檜", "Chamaecyparis formosensis", "植物", "t0002104", "Cupressaceae", "臺灣特有", ""),
+        SpeciesPreset("臺灣百合", "Lilium formosanum", "植物", "t0009302", "Liliaceae", "臺灣特有", ""),
     )
 }

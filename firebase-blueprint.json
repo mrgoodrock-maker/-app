@@ -41,6 +41,7 @@
         "longitude": { "type": "string" },
         "elevationMeters": { "type": "string" },
         "morphometrics": { "type": "object", "description": "Individual trait measurements (weight, body length, carapace length/width, etc.)." },
+        "individualRecords": { "type": "array", "description": "Multi-individual morphometrics matrix rows with optional per-individual photo metadata." },
         "observerName": { "type": "string", "description": "Observer name recorded for photo naming and collaboration." },
         "notes": { "type": "string" },
         "photoLocalPath": { "type": "string" },
@@ -134,6 +135,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["projectId", "authorId", "authorName", "entryType", "observedAtText", "createdAt", "updatedAt"]
+    },
+    "ForumPost": {
+      "title": "ForumPost",
+      "description": "Public discussion topic posted by a signed-in user with emoji reactions and comment count.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorEmail": { "type": "string" },
+        "category": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "reactions": { "type": "object" },
+        "commentCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "category", "title", "content", "reactions", "commentCount", "createdAt", "updatedAt"]
+    },
+    "ForumComment": {
+      "title": "ForumComment",
+      "description": "Comment reply inside a ForumPost with emoji reactions.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "content": { "type": "string" },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorId", "authorName", "content", "reactions", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -142,6 +176,8 @@
     "/users/{userId}/environment/{recordId}": { "schema": { "$ref": "#/entities/EnvironmentalRecord" } },
     "/users/{userId}/settings/{settingId}": { "schema": { "$ref": "#/entities/UserPreferences" } },
     "/sharedProjects/{projectId}": { "schema": { "$ref": "#/entities/SharedProject" } },
-    "/sharedProjects/{projectId}/entries/{entryId}": { "schema": { "$ref": "#/entities/SharedEntry" } }
+    "/sharedProjects/{projectId}/entries/{entryId}": { "schema": { "$ref": "#/entities/SharedEntry" } },
+    "/forumPosts/{postId}": { "schema": { "$ref": "#/entities/ForumPost" } },
+    "/forumPosts/{postId}/comments/{commentId}": { "schema": { "$ref": "#/entities/ForumComment" } }
   }
 }

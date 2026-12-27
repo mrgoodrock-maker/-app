@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.ChartType
 import com.example.data.DiversityMetric
 import com.example.data.EcoAnalytics
 import com.example.data.ExcelColumnOption
@@ -64,8 +65,10 @@ import com.example.data.ExcelExportConfig
 import com.example.data.ExcelExporter
 import com.example.data.ExcelSheetOption
 import com.example.data.Observation
+import com.example.data.QuickLogField
 import com.example.data.SurveyProject
-import com.example.ui.components.BehaviorDonutChart
+import com.example.ui.components.ChartTypeSelectorRow
+import com.example.ui.components.CustomizableStatChart
 import com.example.ui.components.EcoChartPalette
 import com.example.ui.components.EcoEmptyState
 import com.example.ui.components.HorizontalBarRow
@@ -92,6 +95,9 @@ fun AnalyticsScreen(
 
     var selectedSurveyId by remember(initialSurveyId) { mutableStateOf(initialSurveyId) }
     var matrixTab by remember { mutableStateOf(0) } // 0 = 行為矩陣, 1 = 棲地矩陣
+    var behaviorChartType by remember { mutableStateOf(ChartType.PIE) }
+    var speciesChartType by remember { mutableStateOf(ChartType.BAR) }
+    var habitatChartType by remember { mutableStateOf(ChartType.BAR) }
 
     // Customizable Excel export state
     var showExportConfig by remember { mutableStateOf(false) }
@@ -99,16 +105,24 @@ fun AnalyticsScreen(
     var selectedColumns by remember { mutableStateOf(ExcelColumnOption.entries.toSet()) }
 
     val activeMetrics = selectedMetrics.ifEmpty { DiversityMetric.defaultSelection }
-    val exportConfig = remember(selectedSheets, selectedColumns, activeMetrics) {
-        ExcelExportConfig(
-            selectedSheets = selectedSheets,
-            selectedColumns = selectedColumns,
-            selectedMetrics = activeMetrics,
-        )
-    }
 
     val scopedSurveys = remember(surveys, selectedSurveyId) {
         if (selectedSurveyId == null) surveys else surveys.filter { it.id == selectedSurveyId }
+    }
+    val singleEnabledFields = remember(scopedSurveys) {
+        if (scopedSurveys.size == 1) scopedSurveys.first().effectiveLogFields() else QuickLogField.entries.toSet()
+    }
+    val hasBehaviorField = QuickLogField.BEHAVIOR in singleEnabledFields
+    val hasHabitatField = QuickLogField.HABITAT in singleEnabledFields
+    val exportConfig = remember(selectedSheets, selectedColumns, activeMetrics, scopedSurveys) {
+        ExcelExporter.filterConfigForSurvey(
+            ExcelExportConfig(
+                selectedSheets = selectedSheets,
+                selectedColumns = selectedColumns,
+                selectedMetrics = activeMetrics,
+            ),
+            scopedSurveys,
+        )
     }
     val scopedObservations = remember(observations, selectedSurveyId) {
         if (selectedSurveyId == null) observations else observations.filter { it.surveyId == selectedSurveyId }
@@ -274,10 +288,17 @@ fun AnalyticsScreen(
                             )
                         }
                         Text(
-                            text = "目前將輸出 ${selectedSheets.size} 個工作表、${activeMetrics.size} 項分析指標與 ${selectedColumns.size} 個原始記錄欄位。",
+                            text = "目前將輸出 ${exportConfig.selectedSheets.size} 個工作表、${activeMetrics.size} 項分析指標與 ${exportConfig.selectedColumns.size} 個原始記錄欄位。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.86f),
                         )
+                        if (scopedSurveys.size == 1 && singleEnabledFields.size < QuickLogField.entries.size) {
+                            Text(
+                                text = "※ 已自動排除此專案停用的快速記錄欄位，不納入統計與匯出。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
 
                         // Toggle for custom Excel export options
                         Surface(
@@ -597,137 +618,151 @@ fun AnalyticsScreen(
                 }
             }
 
-            // Behavior Donut Chart
-            item {
-                AnalyticsCard(
-                    title = "個體行為分佈",
-                    subtitle = "依據各筆記錄中的行為明細個體數加總",
-                ) {
-                    BehaviorDonutChart(
-                        stats = summary.behaviorStats,
-                        totalLabel = "行為人次",
-                        totalValue = summary.behaviorStats.sumOf { it.count }.toString(),
-                    )
+            // Behavior Chart (hidden if project disables BEHAVIOR field)
+            if (hasBehaviorField) {
+                item {
+                    AnalyticsCard(
+                        title = "個體行為分佈",
+                        subtitle = "可自由切換條狀圖、折線圖或圓餅圖",
+                    ) {
+                        ChartTypeSelectorRow(
+                            selectedType = behaviorChartType,
+                            onSelect = { behaviorChartType = it },
+                        )
+                        CustomizableStatChart(
+                            stats = summary.behaviorStats,
+                            chartType = behaviorChartType,
+                            totalLabel = "行為人次",
+                            totalValue = summary.behaviorStats.sumOf { it.count }.toString(),
+                        )
+                    }
                 }
             }
 
-            // Species Abundance Ranking
+            // Species Abundance Chart
             item {
                 AnalyticsCard(
                     title = "物種數量排行（相對豐度）",
                     subtitle = "共記錄 ${summary.speciesRichness} 種，含 ${summary.photoCount} 筆照片記錄",
                 ) {
-                    val maxCount = summary.topSpecies.firstOrNull()?.count?.coerceAtLeast(1L) ?: 1L
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        summary.topSpecies.take(10).forEachIndexed { idx, stat ->
-                            HorizontalBarRow(
-                                label = "${idx + 1}. ${stat.label}",
-                                subtitle = "出現 ${stat.secondaryCount} 筆記錄",
-                                countText = "${stat.count} 隻 (${"%.1f".format(stat.ratio * 100f)}%)",
-                                ratio = stat.count.toFloat() / maxCount,
-                                color = EcoChartPalette[idx % EcoChartPalette.size],
-                            )
-                        }
-                    }
+                    ChartTypeSelectorRow(
+                        selectedType = speciesChartType,
+                        onSelect = { speciesChartType = it },
+                    )
+                    CustomizableStatChart(
+                        stats = summary.topSpecies.take(10),
+                        chartType = speciesChartType,
+                        totalLabel = "總個體數",
+                        totalValue = summary.totalIndividuals.toString(),
+                    )
                 }
             }
 
-            // Habitat Utilization
-            item {
-                AnalyticsCard(
-                    title = "棲地環境利用統計",
-                    subtitle = "各棲地的個體數量與出現物種豐富度",
-                ) {
-                    val maxHab = summary.habitatStats.firstOrNull()?.count?.coerceAtLeast(1L) ?: 1L
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        summary.habitatStats.forEachIndexed { idx, stat ->
-                            HorizontalBarRow(
-                                label = stat.label,
-                                subtitle = "涵蓋 ${stat.secondaryCount} 種物種",
-                                countText = "${stat.count} 隻 (${"%.1f".format(stat.ratio * 100f)}%)",
-                                ratio = stat.count.toFloat() / maxHab,
-                                color = EcoChartPalette[(idx + 2) % EcoChartPalette.size],
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Cross-Tab Matrix Preview
-            item {
-                AnalyticsCard(
-                    title = "物種交叉統計矩陣預覽",
-                    subtitle = "完整數據將一併匯出至 Excel 工作表",
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = matrixTab == 0,
-                            onClick = { matrixTab = 0 },
-                            label = { Text("物種 × 行為") },
-                        )
-                        FilterChip(
-                            selected = matrixTab == 1,
-                            onClick = { matrixTab = 1 },
-                            label = { Text("物種 × 棲地") },
-                        )
-                    }
-                    val cols = if (matrixTab == 0) summary.behaviorKeys.take(6) else summary.habitatKeys.take(6)
-                    val matrix = if (matrixTab == 0) summary.speciesByBehavior else summary.speciesByHabitat
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+            // Habitat Utilization Chart (hidden if project disables HABITAT field)
+            if (hasHabitatField) {
+                item {
+                    AnalyticsCard(
+                        title = "棲地環境利用統計",
+                        subtitle = "各棲地的個體數量與出現物種豐富度",
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
-                                .padding(vertical = 8.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "物種",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.width(100.dp),
-                            )
-                            cols.forEach { c ->
-                                Text(
-                                    text = c.take(4),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    modifier = Modifier.width(58.dp),
+                        ChartTypeSelectorRow(
+                            selectedType = habitatChartType,
+                            onSelect = { habitatChartType = it },
+                        )
+                        CustomizableStatChart(
+                            stats = summary.habitatStats,
+                            chartType = habitatChartType,
+                            totalLabel = "棲地總數",
+                            totalValue = summary.habitatStats.size.toString(),
+                        )
+                    }
+                }
+            }
+
+            // Cross-Tab Matrix Preview (only for enabled fields)
+            if (hasBehaviorField || hasHabitatField) {
+                item {
+                    AnalyticsCard(
+                        title = "物種交叉統計矩陣預覽",
+                        subtitle = "完整數據將一併匯出至 Excel 工作表",
+                    ) {
+                        val effectiveMatrixTab = when {
+                            hasBehaviorField && !hasHabitatField -> 0
+                            !hasBehaviorField && hasHabitatField -> 1
+                            else -> matrixTab
+                        }
+                        if (hasBehaviorField && hasHabitatField) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = effectiveMatrixTab == 0,
+                                    onClick = { matrixTab = 0 },
+                                    label = { Text("物種 × 行為") },
+                                )
+                                FilterChip(
+                                    selected = effectiveMatrixTab == 1,
+                                    onClick = { matrixTab = 1 },
+                                    label = { Text("物種 × 棲地") },
                                 )
                             }
                         }
-                        summary.topSpecies.take(12).forEach { sp ->
-                            val rowData = matrix[sp.label].orEmpty()
+                        val cols = if (effectiveMatrixTab == 0) summary.behaviorKeys.take(6) else summary.habitatKeys.take(6)
+                        val matrix = if (effectiveMatrixTab == 0) summary.speciesByBehavior else summary.speciesByHabitat
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                        ) {
                             Row(
-                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(8.dp))
+                                    .padding(vertical = 8.dp, horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = sp.label,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    text = "物種",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
                                     modifier = Modifier.width(100.dp),
                                 )
                                 cols.forEach { c ->
-                                    val v = rowData[c] ?: 0L
                                     Text(
-                                        text = if (v > 0L) v.toString() else "–",
+                                        text = c.take(4),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (v > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                        fontWeight = if (v > 0L) FontWeight.Bold else FontWeight.Normal,
+                                        fontWeight = FontWeight.Bold,
                                         textAlign = TextAlign.Center,
+                                        maxLines = 1,
                                         modifier = Modifier.width(58.dp),
                                     )
                                 }
                             }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            summary.topSpecies.take(12).forEach { sp ->
+                                val rowData = matrix[sp.label].orEmpty()
+                                Row(
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = sp.label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.width(100.dp),
+                                    )
+                                    cols.forEach { c ->
+                                        val v = rowData[c] ?: 0L
+                                        Text(
+                                            text = if (v > 0L) v.toString() else "–",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (v > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                            fontWeight = if (v > 0L) FontWeight.Bold else FontWeight.Normal,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.width(58.dp),
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            }
                         }
                     }
                 }

@@ -283,7 +283,7 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = if (isEn) "Preview: Taiwan Blue Magpie (Urocissa caerulea) · H' = 1.84"
-                                else "預覽：台灣藍鵲（Urocissa caerulea）· 香農多樣性 H' = 1.84",
+                                else "預覽：臺灣藍鵲（Urocissa caerulea）· 香農多樣性 H' = 1.84",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(12.dp),

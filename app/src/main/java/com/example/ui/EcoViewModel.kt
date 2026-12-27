@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.DiversityMetric
 import com.example.data.EcoRepository
 import com.example.data.EnvironmentalRecord
+import com.example.data.ForumComment
+import com.example.data.ForumPost
 import com.example.data.Observation
 import com.example.data.SharedEntry
 import com.example.data.SharedProject
@@ -139,6 +141,31 @@ class EcoViewModel(
                 initialValue = emptyList(),
             )
 
+    val forumPostsState: StateFlow<List<ForumPost>> =
+        repository.observeForumPosts()
+            .catch { emit(emptyList()) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList(),
+            )
+
+    private val _selectedForumPostId = MutableStateFlow<String?>(null)
+    val selectedForumPostId: StateFlow<String?> = _selectedForumPostId.asStateFlow()
+
+    val forumCommentsState: StateFlow<List<ForumComment>> =
+        _selectedForumPostId
+            .flatMapLatest { postId ->
+                if (postId.isNullOrBlank()) flowOf(emptyList())
+                else repository.observeForumComments(postId)
+            }
+            .catch { emit(emptyList()) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = emptyList(),
+            )
+
     private val _selectedTab = MutableStateFlow(EcoTab.HUB)
     val selectedTab: StateFlow<EcoTab> = _selectedTab.asStateFlow()
 
@@ -163,6 +190,10 @@ class EcoViewModel(
 
     fun selectSharedProject(projectId: String?) {
         _selectedSharedProjectId.value = projectId
+    }
+
+    fun selectForumPost(postId: String?) {
+        _selectedForumPostId.value = postId
     }
 
     fun startQuickLog(surveyId: String? = null) {
@@ -306,6 +337,7 @@ class EcoViewModel(
         longitude: String,
         elevationMeters: String,
         morphometrics: Map<String, String> = emptyMap(),
+        individualRecords: List<Map<String, String>> = emptyList(),
         observerName: String = currentUserName,
         notes: String,
         photoLocalPath: String,
@@ -332,6 +364,7 @@ class EcoViewModel(
                 longitude = longitude,
                 elevationMeters = elevationMeters,
                 morphometrics = morphometrics,
+                individualRecords = individualRecords,
                 observerName = observerName.ifBlank { currentUserName },
                 notes = notes,
                 photoLocalPath = photoLocalPath,
@@ -604,6 +637,86 @@ class EcoViewModel(
             result.onSuccess {
                 _events.tryEmit(UiEvent.Message("已恢復所有生態名詞與測量項目為預設值"))
             }.onFailure { err ->
+                _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
+            }
+        }
+    }
+
+    // Public Discussion Forum actions
+    fun createForumPost(category: String, title: String, content: String) {
+        if (_isSaving.value) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.createForumPost(
+                authorName = currentUserName,
+                authorEmail = currentUserEmail,
+                category = category,
+                title = title,
+                content = content,
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                _events.tryEmit(UiEvent.Message("已發布討論主題"))
+            }.onFailure { err ->
+                _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
+            }
+        }
+    }
+
+    fun deleteForumPost(postId: String) {
+        if (_isSaving.value) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteForumPost(postId)
+            _isSaving.value = false
+            result.onSuccess {
+                if (_selectedForumPostId.value == postId) _selectedForumPostId.value = null
+                _events.tryEmit(UiEvent.Message("已刪除討論貼文"))
+            }.onFailure { err ->
+                _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
+            }
+        }
+    }
+
+    fun addForumComment(postId: String, content: String) {
+        if (_isSaving.value) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.addForumComment(
+                postId = postId,
+                authorName = currentUserName,
+                content = content,
+            )
+            _isSaving.value = false
+            result.onFailure { err ->
+                _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
+            }
+        }
+    }
+
+    fun deleteForumComment(postId: String, commentId: String) {
+        if (_isSaving.value) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteForumComment(postId, commentId)
+            _isSaving.value = false
+            result.onFailure { err ->
+                _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
+            }
+        }
+    }
+
+    fun toggleForumPostReaction(postId: String, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleForumPostReaction(postId, emoji).onFailure { err ->
+                _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
+            }
+        }
+    }
+
+    fun toggleForumCommentReaction(postId: String, commentId: String, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleForumCommentReaction(postId, commentId, emoji).onFailure { err ->
                 _events.tryEmit(UiEvent.Message(friendlyFirestoreMessage(err), isError = true))
             }
         }

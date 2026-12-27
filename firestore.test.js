@@ -336,3 +336,73 @@ test("Shared projects allow owner and verified collaborators to collaborate whil
   await assertSucceeds(projRef.delete());
 });
 
+test("Public forum supports signed-in posts, comments, reactions, and enforces author-only edit/delete", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const now = new Date(Date.now() - 3000);
+
+  // Unauthenticated cannot read or write
+  await assertFails(unauthDb.collection("forumPosts").get());
+
+  // Alice creates a post
+  const postRef = aliceDb.collection("forumPosts").doc("post_1");
+  await assertSucceeds(postRef.set({
+    authorId: ALICE_UID,
+    authorName: "Alice",
+    authorEmail: "alice@example.com",
+    category: "物種辨識",
+    title: "陽明山遇見臺灣藍鵲群聚覓食",
+    content: "今天清晨在二子坪看到約 6 隻臺灣藍鵲，附上觀察心得。",
+    reactions: {},
+    commentCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  // Bob can read, react, add comment, and bump commentCount by 1
+  const bobPostRef = bobDb.collection("forumPosts").doc("post_1");
+  await assertSucceeds(bobPostRef.get());
+  await assertSucceeds(bobPostRef.update({
+    reactions: { "🐦": [BOB_UID] },
+    updatedAt: new Date(Date.now() - 1000),
+  }));
+  await assertSucceeds(bobPostRef.collection("comments").doc("c_1").set({
+    postId: "post_1",
+    authorId: BOB_UID,
+    authorName: "Bob",
+    content: "太棒的觀察紀錄！",
+    reactions: {},
+    createdAt: now,
+    updatedAt: now,
+  }));
+  await assertSucceeds(bobPostRef.update({
+    commentCount: 1,
+    updatedAt: new Date(Date.now() - 900),
+  }));
+
+  // Bob cannot edit Alice's title or delete Alice's post
+  await assertFails(bobPostRef.update({
+    title: "被竄改標題",
+    updatedAt: new Date(Date.now() - 500),
+  }));
+  await assertFails(bobPostRef.delete());
+
+  // Alice can also save observation with individualRecords matrix
+  const surveyRef = aliceDb.collection("users").doc(ALICE_UID).collection("surveys").doc("survey_m");
+  await assertSucceeds(surveyRef.set(validSurvey(ALICE_UID, now)));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("observations").doc("obs_m").set({
+    ...validObservation(ALICE_UID, "survey_m", now),
+    speciesName: "臺灣澤蟹",
+    individualRecords: [
+      { "重量(g)": "12.4", "甲長(mm)": "24.1", "甲寬(mm)": "28.5", "_photoLocalPath": "/tmp/a.jpg", "_photoFileName": "a.jpg" },
+      { "重量(g)": "9.8", "甲長(mm)": "20.2", "甲寬(mm)": "24.0" },
+    ],
+  }));
+
+  // Post author can delete Bob's comment and the post
+  await assertSucceeds(postRef.collection("comments").doc("c_1").delete());
+  await assertSucceeds(postRef.delete());
+});
+
+

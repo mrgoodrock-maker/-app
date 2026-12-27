@@ -150,6 +150,9 @@ private fun AuthenticatedEcoApp(
     val sharedProjectsState by viewModel.sharedProjectsState.collectAsStateWithLifecycle()
     val selectedSharedProjectId by viewModel.selectedSharedProjectId.collectAsStateWithLifecycle()
     val sharedEntriesState by viewModel.sharedEntriesState.collectAsStateWithLifecycle()
+    val forumPostsState by viewModel.forumPostsState.collectAsStateWithLifecycle()
+    val selectedForumPostId by viewModel.selectedForumPostId.collectAsStateWithLifecycle()
+    val forumCommentsState by viewModel.forumCommentsState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val activeSurveyId by viewModel.activeSurveyId.collectAsStateWithLifecycle()
     val editingObservation by viewModel.editingObservation.collectAsStateWithLifecycle()
@@ -351,7 +354,7 @@ private fun AuthenticatedEcoApp(
                                         viewModel.selectTab(EcoTab.RECORDS)
                                     },
                                     onClearPrefill = { viewModel.clearPrefillSpecies() },
-                                    onSaveObservation = { existingId, surveyId, surveyTitle, species, sci, taxon, total, beh, behCounts, hab, micro, time, w, lat, lon, elev, morphs, observer, notes, photoPath, photoName ->
+                                    onSaveObservation = { existingId, surveyId, surveyTitle, species, sci, taxon, total, beh, behCounts, hab, micro, time, w, lat, lon, elev, morphs, individuals, observer, notes, photoPath, photoName ->
                                         viewModel.saveObservation(
                                             existingId = existingId,
                                             surveyId = surveyId,
@@ -370,6 +373,7 @@ private fun AuthenticatedEcoApp(
                                             longitude = lon,
                                             elevationMeters = elev,
                                             morphometrics = morphs,
+                                            individualRecords = individuals,
                                             observerName = observer,
                                             notes = notes,
                                             photoLocalPath = photoPath,
@@ -394,6 +398,9 @@ private fun AuthenticatedEcoApp(
                                     sharedProjects = sharedProjectsState,
                                     selectedSharedProjectId = selectedSharedProjectId,
                                     sharedEntries = sharedEntriesState,
+                                    forumPosts = forumPostsState,
+                                    selectedForumPostId = selectedForumPostId,
+                                    forumComments = forumCommentsState,
                                     availableBehaviors = effectiveBehaviors,
                                     availableHabitats = effectiveHabitats,
                                     isSaving = isSaving,
@@ -418,6 +425,23 @@ private fun AuthenticatedEcoApp(
                                     },
                                     onDeleteSharedProject = { pid -> viewModel.deleteSharedProject(pid) },
                                     onDeleteSharedEntry = { pid, eid -> viewModel.deleteSharedEntry(pid, eid) },
+                                    onSelectForumPost = { pid -> viewModel.selectForumPost(pid) },
+                                    onCreateForumPost = { cat, title, content ->
+                                        viewModel.createForumPost(cat, title, content)
+                                    },
+                                    onDeleteForumPost = { pid -> viewModel.deleteForumPost(pid) },
+                                    onToggleForumPostReaction = { pid, emoji ->
+                                        viewModel.toggleForumPostReaction(pid, emoji)
+                                    },
+                                    onAddForumComment = { pid, content ->
+                                        viewModel.addForumComment(pid, content)
+                                    },
+                                    onDeleteForumComment = { pid, cid ->
+                                        viewModel.deleteForumComment(pid, cid)
+                                    },
+                                    onToggleForumCommentReaction = { pid, cid, emoji ->
+                                        viewModel.toggleForumCommentReaction(pid, cid, emoji)
+                                    },
                                     onNotify = { msg, isErr -> viewModel.notifyMessage(msg, isErr) },
                                 )
 

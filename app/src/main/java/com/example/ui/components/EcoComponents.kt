@@ -59,11 +59,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.ChartType
 import com.example.data.CountStat
 import com.example.data.EcoCatalog
 import com.example.data.RarefactionPoint
+import com.example.data.SpeciesPhoto
+import com.example.data.SpeciesPhotoApi
 import com.example.data.SurveyProject
 import com.example.ui.theme.ChartCreek
 import com.example.ui.theme.ChartForest
@@ -337,6 +345,265 @@ fun BehaviorDonutChart(
                     }
                     Text(
                         text = "${stat.count} ($pct%)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ChartTypeSelectorRow(
+    selectedType: ChartType,
+    onSelect: (ChartType) -> Unit,
+    language: String = "zh-TW",
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ChartType.entries.forEach { type ->
+            FilterChip(
+                selected = selectedType == type,
+                onClick = { onSelect(type) },
+                label = {
+                    Text(
+                        text = type.label(language),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                },
+                modifier = Modifier.testTag("chart_type_${type.name.lowercase()}"),
+            )
+        }
+    }
+}
+
+@Composable
+fun CustomizableStatChart(
+    stats: List<CountStat>,
+    chartType: ChartType,
+    totalLabel: String,
+    totalValue: String,
+    modifier: Modifier = Modifier,
+    countUnit: String = "隻",
+) {
+    val colors = EcoChartPalette
+    if (stats.isEmpty()) {
+        Text(
+            text = "尚無資料",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier.padding(vertical = 8.dp),
+        )
+        return
+    }
+    when (chartType) {
+        ChartType.PIE -> {
+            BehaviorDonutChart(
+                stats = stats,
+                totalLabel = totalLabel,
+                totalValue = totalValue,
+                modifier = modifier,
+            )
+        }
+        ChartType.BAR -> {
+            Column(
+                modifier = modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                stats.take(8).forEachIndexed { idx, stat ->
+                    val pct = (stat.ratio * 100f).toInt()
+                    HorizontalBarRow(
+                        label = stat.label,
+                        countText = "${stat.count} $countUnit ($pct%)",
+                        ratio = stat.ratio,
+                        color = colors[idx % colors.size],
+                        subtitle = if (stat.secondaryCount > 0) "涵蓋 ${stat.secondaryCount} 項次分類" else null,
+                    )
+                }
+            }
+        }
+        ChartType.LINE -> {
+            val lineStats = stats.take(8)
+            val maxVal = lineStats.maxOf { it.count }.coerceAtLeast(1L).toFloat()
+            val primaryColor = MaterialTheme.colorScheme.primary
+            val secondaryColor = MaterialTheme.colorScheme.secondary
+            val gridColor = MaterialTheme.colorScheme.outlineVariant
+            Column(
+                modifier = modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(170.dp),
+                ) {
+                    val padTop = 18.dp.toPx()
+                    val padBottom = 14.dp.toPx()
+                    val padX = 20.dp.toPx()
+                    val chartW = (size.width - padX * 2f).coerceAtLeast(1f)
+                    val chartH = (size.height - padTop - padBottom).coerceAtLeast(1f)
+
+                    for (i in 0..3) {
+                        val y = padTop + (i / 3f) * chartH
+                        drawLine(
+                            color = gridColor.copy(alpha = if (i == 3) 0.9f else 0.4f),
+                            start = Offset(padX, y),
+                            end = Offset(padX + chartW, y),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+
+                    val stepX = if (lineStats.size <= 1) 0f else chartW / (lineStats.size - 1)
+                    val pts = lineStats.mapIndexed { idx, s ->
+                        val x = if (lineStats.size <= 1) padX + chartW / 2f else padX + idx * stepX
+                        val y = padTop + (1f - (s.count.toFloat() / maxVal)) * chartH
+                        Offset(x, y)
+                    }
+
+                    if (pts.size >= 2) {
+                        val fillPath = Path().apply {
+                            moveTo(pts.first().x, padTop + chartH)
+                            pts.forEach { lineTo(it.x, it.y) }
+                            lineTo(pts.last().x, padTop + chartH)
+                            close()
+                        }
+                        drawPath(
+                            path = fillPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(primaryColor.copy(alpha = 0.25f), Color.Transparent),
+                                startY = padTop,
+                                endY = padTop + chartH,
+                            ),
+                        )
+                        val strokePath = Path().apply {
+                            pts.forEachIndexed { idx, p ->
+                                if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                            }
+                        }
+                        drawPath(
+                            path = strokePath,
+                            color = primaryColor,
+                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        )
+                    }
+                    pts.forEachIndexed { idx, p ->
+                        drawCircle(color = Color.White, radius = 6.dp.toPx(), center = p)
+                        drawCircle(color = colors[idx % colors.size], radius = 4.dp.toPx(), center = p)
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    lineStats.forEachIndexed { idx, stat ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(colors[idx % colors.size], CircleShape)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "${stat.label}: ${stat.count}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "※ $totalLabel：$totalValue（折線圖依數量由高至低排列）",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = secondaryColor,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Loads a real licensed biological photograph from iNaturalist / Wikimedia
+ * and renders its source + attribution badge directly inside the photo bottom edge.
+ */
+@Composable
+fun AttributedSpeciesPhoto(
+    scientificName: String,
+    commonName: String,
+    modifier: Modifier = Modifier,
+    height: Dp = 180.dp,
+    badgePrefix: String = "",
+    compact: Boolean = false,
+) {
+    var photo by remember(scientificName, commonName) { mutableStateOf<SpeciesPhoto?>(null) }
+    var loaded by remember(scientificName, commonName) { mutableStateOf(false) }
+
+    LaunchedEffect(scientificName, commonName) {
+        loaded = false
+        photo = SpeciesPhotoApi.fetchPhoto(scientificName, commonName)
+        loaded = true
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(if (compact) 12.dp else 16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        val current = photo
+        if (current != null && current.imageUrl.isNotBlank()) {
+            AsyncImage(
+                model = current.imageUrl,
+                contentDescription = "${commonName.ifBlank { scientificName }} 真實生物照片（${current.sourceName}）",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+            // Attribution overlay inside photo bottom edge
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                        )
+                    )
+                    .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 4.dp else 7.dp),
+            ) {
+                val creditText = if (compact) {
+                    "${badgePrefix}${current.sourceName}"
+                } else {
+                    "${badgePrefix}出處：${current.sourceName}｜${current.attribution}"
+                }
+                Text(
+                    text = creditText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = if (compact) 9.sp else 11.sp),
+                    color = Color.White,
+                    maxLines = if (compact) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(8.dp),
+            ) {
+                Icon(
+                    imageVector = if (loaded) Icons.Outlined.BrokenImage else Icons.Outlined.PhotoCamera,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(if (compact) 20.dp else 28.dp),
+                )
+                if (!compact) {
+                    Text(
+                        text = if (loaded) "暫無授權生物照片" else "載入真實物種照片中…",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

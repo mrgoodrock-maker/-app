@@ -85,6 +85,11 @@ import com.example.data.QuickLogField
 import com.example.data.SurveyProject
 import com.example.data.TaicolApi
 import com.example.data.TaicolSpecies
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.runtime.mutableStateListOf
+import com.example.ui.components.AttributedSpeciesPhoto
 import com.example.ui.components.EcoEmptyState
 import com.example.ui.components.FieldBadge
 import com.example.ui.components.SectionHeader
@@ -135,6 +140,7 @@ fun QuickLogScreen(
         longitude: String,
         elevationMeters: String,
         morphometrics: Map<String, String>,
+        individualRecords: List<Map<String, String>>,
         observerName: String,
         notes: String,
         photoLocalPath: String,
@@ -201,6 +207,8 @@ fun QuickLogScreen(
     var splitBehaviorMode by remember { mutableStateOf(false) }
     val behaviorMap = remember { mutableStateMapOf<String, Int>() }
     val morphMap = remember { mutableStateMapOf<String, String>() }
+    val individualRows = remember { mutableStateListOf<MutableMap<String, String>>(mutableStateMapOf()) }
+    var activePhotoRowIndex by remember { mutableStateOf<Int?>(null) }
     var observerName by remember { mutableStateOf(observerDefaultName) }
     var habitat by remember { mutableStateOf(habitatOptions.first()) }
     var microHabitat by remember { mutableStateOf("") }
@@ -255,6 +263,20 @@ fun QuickLogScreen(
             splitBehaviorMode = behaviorMap.size > 1
             morphMap.clear()
             obs.morphometrics.forEach { (k, v) -> morphMap[k] = v }
+            individualRows.clear()
+            if (obs.individualRecords.isNotEmpty()) {
+                obs.individualRecords.forEach { row ->
+                    val stateRow = mutableStateMapOf<String, String>()
+                    row.forEach { (k, v) -> stateRow[k] = v }
+                    individualRows.add(stateRow)
+                }
+            } else if (obs.morphometrics.isNotEmpty()) {
+                val stateRow = mutableStateMapOf<String, String>()
+                obs.morphometrics.forEach { (k, v) -> stateRow[k] = v }
+                individualRows.add(stateRow)
+            } else {
+                individualRows.add(mutableStateMapOf())
+            }
             observerName = obs.observerName.ifBlank { observerDefaultName }
             habitat = obs.habitat.ifBlank { habitatOptions.first() }
             microHabitat = obs.microHabitat
@@ -278,12 +300,25 @@ fun QuickLogScreen(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
+        val rowIdx = activePhotoRowIndex
+        activePhotoRowIndex = null
         if (uri != null) {
             val saved = PhotoStorage.copyUriToInternal(context, uri)
             if (saved != null) {
-                photoLocalPath = saved.absolutePath
-                photoFileName = saved.fileName
-                onNotify(if (isEn) "Photo attached" else "已附加照片：${saved.fileName}", false)
+                if (rowIdx != null && rowIdx in individualRows.indices) {
+                    val row = individualRows[rowIdx]
+                    row["_photoLocalPath"] = saved.absolutePath
+                    row["_photoFileName"] = saved.fileName
+                    if (photoLocalPath.isBlank()) {
+                        photoLocalPath = saved.absolutePath
+                        photoFileName = saved.fileName
+                    }
+                    onNotify(if (isEn) "Individual #${rowIdx + 1} photo attached" else "已附加個體 #${rowIdx + 1} 照片", false)
+                } else {
+                    photoLocalPath = saved.absolutePath
+                    photoFileName = saved.fileName
+                    onNotify(if (isEn) "Photo attached" else "已附加照片：${saved.fileName}", false)
+                }
             } else {
                 onNotify(if (isEn) "Could not read photo" else "無法讀取所選照片，請再試一次。", true)
             }
@@ -294,13 +329,26 @@ fun QuickLogScreen(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         val file = pendingCameraFile
+        val rowIdx = activePhotoRowIndex
         pendingCameraFile = null
+        activePhotoRowIndex = null
         if (success && file != null) {
             val saved = PhotoStorage.copyFileToInternal(context, file)
             if (saved != null) {
-                photoLocalPath = saved.absolutePath
-                photoFileName = saved.fileName
-                onNotify(if (isEn) "Photo captured" else "已拍攝並附加現場照片", false)
+                if (rowIdx != null && rowIdx in individualRows.indices) {
+                    val row = individualRows[rowIdx]
+                    row["_photoLocalPath"] = saved.absolutePath
+                    row["_photoFileName"] = saved.fileName
+                    if (photoLocalPath.isBlank()) {
+                        photoLocalPath = saved.absolutePath
+                        photoFileName = saved.fileName
+                    }
+                    onNotify(if (isEn) "Individual #${rowIdx + 1} photo captured" else "已拍攝個體 #${rowIdx + 1} 照片", false)
+                } else {
+                    photoLocalPath = saved.absolutePath
+                    photoFileName = saved.fileName
+                    onNotify(if (isEn) "Photo captured" else "已拍攝並附加現場照片", false)
+                }
             }
         } else {
             file?.delete()
@@ -500,7 +548,7 @@ fun QuickLogScreen(
                                     if (it.isNotBlank()) speciesError = false
                                 },
                                 label = { Text(if (isEn) "Species Name *" else "物種名稱 *") },
-                                placeholder = { Text(if (isEn) "e.g. Taiwan Blue Magpie" else "例如：台灣藍鵲、小白鷺") },
+                                placeholder = { Text(if (isEn) "e.g. Taiwan Blue Magpie" else "例如：臺灣藍鵲、小白鷺") },
                                 singleLine = true,
                                 isError = speciesError && speciesName.isBlank(),
                                 supportingText = if (speciesError && speciesName.isBlank()) {
@@ -598,10 +646,17 @@ fun QuickLogScreen(
                                                 },
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
+                                                AttributedSpeciesPhoto(
+                                                    scientificName = sp.scientificName,
+                                                    commonName = sp.commonName,
+                                                    height = 44.dp,
+                                                    compact = true,
+                                                    modifier = Modifier.width(44.dp),
+                                                )
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(sp.commonName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                                     if (sp.scientificName.isNotBlank()) {
@@ -869,37 +924,192 @@ fun QuickLogScreen(
                     }
                 }
 
-                // 5. Individual Morphometrics (Weight, Length, Carapace Length/Width, custom...)
+                // 5. Multi-individual Morphometrics Matrix (X = traits, Y = individuals, photo button per row)
                 if (QuickLogField.MORPHOMETRICS in enabledFields && activeMorphometrics.isNotEmpty()) {
                     item {
-                        FormCard(title = if (isEn) "Individual Morphometrics" else "5. 性質測量記錄（個體量測）") {
+                        FormCard(
+                            title = if (isEn) "Individual Matrix" else "5. 多筆個體性質測量矩陣",
+                            trailing = {
+                                TextButton(
+                                    onClick = {
+                                        if (individualRows.size < 50) {
+                                            individualRows.add(mutableStateMapOf())
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("add_individual_row_button"),
+                                ) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Text(if (isEn) "Add Row" else "新增個體")
+                                }
+                            },
+                        ) {
                             Text(
-                                text = if (isEn) "Configured per project & customizable in Settings"
-                                else "可於各專案編輯頁勾選項目，並於設定新增／修改測量欄位",
+                                text = if (isEn) "X-axis: traits · Y-axis: individuals (#1, #2…) with per-row photo buttons"
+                                else "橫軸（X 軸）為性質類型，縱軸（Y 軸）為不同個體，右側附各個體獨立照片按鍵。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            val rows = remember(activeMorphometrics) { activeMorphometrics.chunked(2) }
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                rows.forEach { pair ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                // X-axis header row
+                                Row(
+                                    modifier = Modifier
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (isEn) "Ind." else "個體",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.width(44.dp),
+                                    )
+                                    activeMorphometrics.forEach { trait ->
+                                        Text(
+                                            text = trait,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.width(104.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = if (isEn) "Photo" else "個體照片",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.width(116.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(40.dp))
+                                }
+
+                                // Y-axis individual rows
+                                individualRows.forEachIndexed { rowIdx, rowMap ->
+                                    val rowPhotoPath = rowMap["_photoLocalPath"].orEmpty()
+                                    val rowPhotoExists = remember(rowPhotoPath) {
+                                        PhotoStorage.existingFile(rowPhotoPath) != null
+                                    }
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        pair.forEach { field ->
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.width(44.dp),
+                                        ) {
+                                            Text(
+                                                text = "#${rowIdx + 1}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                                            )
+                                        }
+                                        activeMorphometrics.forEach { trait ->
                                             OutlinedTextField(
-                                                value = morphMap[field].orEmpty(),
-                                                onValueChange = { morphMap[field] = it.take(40) },
-                                                label = { Text(field, maxLines = 1) },
-                                                placeholder = { Text(if (isEn) "Value" else "選填數值") },
+                                                value = rowMap[trait].orEmpty(),
+                                                onValueChange = { rowMap[trait] = it.take(40) },
+                                                placeholder = { Text("–") },
                                                 singleLine = true,
                                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                                 modifier = Modifier
-                                                    .weight(1f)
-                                                    .testTag("morph_input_$field"),
+                                                    .width(104.dp)
+                                                    .testTag("morph_row_${rowIdx}_$trait"),
                                             )
                                         }
-                                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                        // Per-individual photo controls beside each row
+                                        Row(
+                                            modifier = Modifier.width(116.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (rowPhotoExists) {
+                                                Box(modifier = Modifier.size(48.dp)) {
+                                                    AsyncImage(
+                                                        model = File(rowPhotoPath),
+                                                        contentDescription = "個體 #${rowIdx + 1} 照片",
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .clip(RoundedCornerShape(10.dp)),
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        rowMap.remove("_photoLocalPath")
+                                                        rowMap.remove("_photoFileName")
+                                                    },
+                                                ) {
+                                                    Icon(
+                                                        Icons.Outlined.Close,
+                                                        contentDescription = "移除個體照片",
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            } else {
+                                                IconButton(
+                                                    onClick = {
+                                                        activePhotoRowIndex = rowIdx
+                                                        photoPickerLauncher.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
+                                                    },
+                                                    modifier = Modifier
+                                                        .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(10.dp))
+                                                        .testTag("pick_ind_photo_$rowIdx"),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Outlined.PhotoLibrary,
+                                                        contentDescription = "選取個體 #${rowIdx + 1} 照片",
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        activePhotoRowIndex = rowIdx
+                                                        val (uri, file) = PhotoStorage.createCameraOutputUri(context)
+                                                        pendingCameraFile = file
+                                                        runCatching { cameraLauncher.launch(uri) }
+                                                            .onFailure {
+                                                                pendingCameraFile?.delete()
+                                                                pendingCameraFile = null
+                                                                activePhotoRowIndex = null
+                                                                onNotify("此裝置目前無法開啟相機，請改用相簿選取。", true)
+                                                            }
+                                                    },
+                                                    modifier = Modifier
+                                                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp))
+                                                        .testTag("take_ind_photo_$rowIdx"),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Outlined.CameraAlt,
+                                                        contentDescription = "拍攝個體 #${rowIdx + 1} 照片",
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (individualRows.size > 1) {
+                                            IconButton(
+                                                onClick = { individualRows.removeAt(rowIdx) },
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.DeleteOutline,
+                                                    contentDescription = "刪除個體列",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        } else {
+                                            Spacer(modifier = Modifier.width(40.dp))
+                                        }
                                     }
                                 }
                             }
@@ -1105,19 +1315,44 @@ fun QuickLogScreen(
                                 onNotify("請輸入物種名稱。", true)
                                 return@Button
                             }
-                            val resolvedBehaviorCounts: Map<String, Int> = if (splitBehaviorMode && behaviorMap.isNotEmpty()) {
+                            val finalCount = if (QuickLogField.COUNT in enabledFields) totalCount else 1
+                            val resolvedBehaviorCounts: Map<String, Int> = if (QuickLogField.BEHAVIOR !in enabledFields) {
+                                mapOf("未啟用" to finalCount)
+                            } else if (splitBehaviorMode && behaviorMap.isNotEmpty()) {
                                 behaviorMap.filterValues { it > 0 }.toMap()
                             } else {
-                                mapOf(primaryBehavior to totalCount)
+                                mapOf(primaryBehavior to finalCount)
                             }
-                            val effectiveTotal = if (splitBehaviorMode && resolvedBehaviorCounts.isNotEmpty()) {
+                            val effectiveTotal = if (QuickLogField.BEHAVIOR in enabledFields && splitBehaviorMode && resolvedBehaviorCounts.isNotEmpty()) {
                                 resolvedBehaviorCounts.values.sum().coerceAtLeast(1)
-                            } else totalCount
-                            val effectivePrimary = resolvedBehaviorCounts.maxByOrNull { it.value }?.key ?: primaryBehavior
-                            val cleanMorphs = morphMap.filter { it.key.isNotBlank() && it.value.isNotBlank() }.mapValues { it.value.trim() }
-                            val finalTime = observedAtText.ifBlank { currentTimeText }
+                            } else finalCount
+                            val effectivePrimary = if (QuickLogField.BEHAVIOR in enabledFields) {
+                                resolvedBehaviorCounts.maxByOrNull { it.value }?.key ?: primaryBehavior
+                            } else "未啟用"
+                            val cleanedIndividuals = if (QuickLogField.MORPHOMETRICS in enabledFields) {
+                                individualRows.map { row ->
+                                    row.entries
+                                        .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+                                        .associate { it.key to it.value.trim() }
+                                }.filter { it.isNotEmpty() }
+                            } else emptyList()
+                            val cleanMorphs = if (QuickLogField.MORPHOMETRICS in enabledFields) {
+                                cleanedIndividuals.firstOrNull()
+                                    ?.filterKeys { !it.startsWith("_") }
+                                    ?.takeIf { it.isNotEmpty() }
+                                    ?: morphMap.filter { it.key.isNotBlank() && it.value.isNotBlank() }.mapValues { it.value.trim() }
+                            } else emptyMap()
+                            val finalTime = if (QuickLogField.TIME_WEATHER in enabledFields) observedAtText.ifBlank { currentTimeText } else currentTimeText
+                            val finalWeather = if (QuickLogField.TIME_WEATHER in enabledFields) weather else ""
+                            val finalHabitat = if (QuickLogField.HABITAT in enabledFields) habitat else survey.primaryHabitat.ifBlank { "未啟用" }
+                            val finalMicro = if (QuickLogField.MICRO_HABITAT in enabledFields) microHabitat else ""
+                            val finalLat = if (QuickLogField.COORDINATES in enabledFields) latitude else ""
+                            val finalLon = if (QuickLogField.COORDINATES in enabledFields) longitude else ""
+                            val finalElev = if (QuickLogField.COORDINATES in enabledFields) elevationMeters else ""
+                            val finalNotes = if (QuickLogField.NOTES in enabledFields) notes else ""
+                            val finalPhotoLocal = if (QuickLogField.PHOTO in enabledFields) photoLocalPath else ""
                             val finalObserver = observerName.trim().ifBlank { observerDefaultName }
-                            val finalPhotoName = if (photoLocalPath.isNotBlank()) {
+                            val finalPhotoName = if (finalPhotoLocal.isNotBlank()) {
                                 Observation(
                                     speciesName = speciesName.trim(),
                                     scientificName = scientificName.trim(),
@@ -1125,7 +1360,7 @@ fun QuickLogScreen(
                                     observedAtText = finalTime,
                                     observerName = finalObserver,
                                 ).standardizedPhotoName(observerDefaultName)
-                            } else photoFileName
+                            } else if (QuickLogField.PHOTO in enabledFields) photoFileName else ""
 
                             onSaveObservation(
                                 editingObservation?.id,
@@ -1137,17 +1372,18 @@ fun QuickLogScreen(
                                 effectiveTotal,
                                 effectivePrimary,
                                 resolvedBehaviorCounts,
-                                habitat,
-                                microHabitat,
+                                finalHabitat,
+                                finalMicro,
                                 finalTime,
-                                weather,
-                                latitude,
-                                longitude,
-                                elevationMeters,
+                                finalWeather,
+                                finalLat,
+                                finalLon,
+                                finalElev,
                                 cleanMorphs,
+                                cleanedIndividuals,
                                 finalObserver,
-                                notes,
-                                photoLocalPath,
+                                finalNotes,
+                                finalPhotoLocal,
                                 finalPhotoName,
                             )
                             if (editingObservation == null) {
@@ -1156,6 +1392,8 @@ fun QuickLogScreen(
                                 totalCount = 1
                                 behaviorMap.clear()
                                 morphMap.clear()
+                                individualRows.clear()
+                                individualRows.add(mutableStateMapOf())
                                 splitBehaviorMode = false
                                 notes = ""
                                 photoLocalPath = ""

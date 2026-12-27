@@ -44,6 +44,14 @@ service cloud.firestore {
       );
     }
 
+    function isValidOptionalMapList(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (
+        data[key] is list &&
+        data[key].size() <= maxLen &&
+        (data[key].size() == 0 || data[key][0] is map)
+      );
+    }
+
     function verifiedEmail() {
       return isSignedIn() &&
         request.auth.token.email_verified == true &&
@@ -105,6 +113,7 @@ service cloud.firestore {
         isValidOptionalString(data, 'longitude', 30) &&
         isValidOptionalString(data, 'elevationMeters', 20) &&
         isValidOptionalMap(data, 'morphometrics', 30) &&
+        isValidOptionalMapList(data, 'individualRecords', 50) &&
         isValidOptionalString(data, 'observerName', 60) &&
         isValidOptionalString(data, 'notes', 1000) &&
         isValidOptionalString(data, 'photoLocalPath', 500) &&
@@ -218,7 +227,7 @@ service cloud.firestore {
           'userId', 'surveyId', 'surveyTitle', 'speciesName', 'scientificName',
           'taxonGroup', 'totalCount', 'primaryBehavior', 'behaviorCounts', 'habitat',
           'microHabitat', 'observedAtText', 'weather', 'latitude', 'longitude',
-          'elevationMeters', 'morphometrics', 'observerName', 'notes',
+          'elevationMeters', 'morphometrics', 'individualRecords', 'observerName', 'notes',
           'photoLocalPath', 'photoFileName', 'createdAt', 'updatedAt'
         ]) &&
         isValidObservation(incoming(), userId) &&
@@ -233,7 +242,7 @@ service cloud.firestore {
           'surveyId', 'surveyTitle', 'speciesName', 'scientificName', 'taxonGroup',
           'totalCount', 'primaryBehavior', 'behaviorCounts', 'habitat', 'microHabitat',
           'observedAtText', 'weather', 'latitude', 'longitude', 'elevationMeters',
-          'morphometrics', 'observerName', 'notes', 'photoLocalPath', 'photoFileName', 'updatedAt'
+          'morphometrics', 'individualRecords', 'observerName', 'notes', 'photoLocalPath', 'photoFileName', 'updatedAt'
         ]) &&
         exists(/databases/$(database)/documents/users/$(userId)/surveys/$(incoming().surveyId));
 
@@ -372,6 +381,93 @@ service cloud.firestore {
         allow delete: if isValidId(entryId) && (
           isSharedOwner(get(/databases/$(database)/documents/sharedProjects/$(projectId)).data) ||
           (isSignedIn() && existing().authorId == request.auth.uid)
+        );
+      }
+    }
+
+    function isValidForumPost(data) {
+      return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        isValidOptionalString(data, 'authorEmail', 120) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 30 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 3000 &&
+        isValidOptionalMap(data, 'reactions', 10) &&
+        (!('commentCount' in data) || (data.commentCount is int && data.commentCount >= 0 && data.commentCount <= 10000)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidForumComment(data, postId) {
+      return data.postId is string && data.postId == postId &&
+        data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 1500 &&
+        isValidOptionalMap(data, 'reactions', 10) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // Public Discussion Forum
+    match /forumPosts/{postId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+        isValidId(postId) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().keys().hasAll([
+          'authorId', 'authorName', 'category', 'title', 'content', 'reactions', 'commentCount', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'authorId', 'authorName', 'authorEmail', 'category', 'title', 'content',
+          'reactions', 'commentCount', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().commentCount == 0 &&
+        isValidForumPost(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(postId) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidForumPost(incoming()) &&
+        (
+          (existing().authorId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['category', 'title', 'content', 'updatedAt'])
+          ) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['commentCount', 'updatedAt']) &&
+            math.abs(incoming().commentCount - existing().commentCount) == 1)
+        );
+
+      allow delete: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow read: if isSignedIn();
+
+        allow create: if isSignedIn() &&
+          isValidId(commentId) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().keys().hasAll(['postId', 'authorId', 'authorName', 'content', 'reactions', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['postId', 'authorId', 'authorName', 'content', 'reactions', 'createdAt', 'updatedAt']) &&
+          isValidForumComment(incoming(), postId) &&
+          exists(/databases/$(database)/documents/forumPosts/$(postId));
+
+        allow update: if isSignedIn() &&
+          isValidId(commentId) &&
+          incoming().postId == existing().postId &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidForumComment(incoming(), postId) &&
+          (
+            (existing().authorId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedAt'])
+            ) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+          );
+
+        allow delete: if isSignedIn() && isValidId(commentId) && (
+          existing().authorId == request.auth.uid ||
+          get(/databases/$(database)/documents/forumPosts/$(postId)).data.authorId == request.auth.uid
         );
       }
     }

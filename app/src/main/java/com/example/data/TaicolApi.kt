@@ -22,20 +22,18 @@ data class TaicolSpecies(
     val nativeness: String = "",
     val protectedStatus: String = "",
     val isFromOnline: Boolean = false,
+    val sourceDatabase: String = "TaiCOL",
+    val ebirdSpeciesCode: String = "",
 ) {
     fun taicolUrl(): String =
-        if (taicolTaxonId.isNotBlank()) "https://taicol.tw/zh-hant/taxon/$taicolTaxonId"
+        if (sourceDatabase == "eBird" && ebirdSpeciesCode.isNotBlank()) "https://ebird.org/species/$ebirdSpeciesCode"
+        else if (taicolTaxonId.isNotBlank()) "https://taicol.tw/zh-hant/taxon/$taicolTaxonId"
         else "https://taicol.tw/zh-hant/"
 }
 
 object TaicolApi {
     private const val TBN_TAXON_API = "https://www.tbn.org.tw/api/v25/taxon"
 
-    /**
-     * Queries the Taiwan Biodiversity Network (TBN) public Taxon API backed by TaiCOL
-     * (Catalogue of Life in Taiwan). Falls back gracefully to the built-in TaiCOL-referenced
-     * Taiwan species catalog when offline or if the remote API is temporarily unreachable.
-     */
     suspend fun searchSpecies(query: String): Pair<List<TaicolSpecies>, Boolean> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
@@ -45,13 +43,13 @@ object TaicolApi {
         var connection: HttpURLConnection? = null
         try {
             val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val url = URL("$TBN_TAXON_API?name=$encoded&limit=20")
+            val url = URL("$TBN_TAXON_API?name=$encoded&limit=25")
             connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 7_000
                 readTimeout = 7_000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "EcoSurveyApp/1.2.0")
+                setRequestProperty("User-Agent", "EcoSurveyApp/1.3.0")
             }
 
             if (connection.responseCode == HttpURLConnection.HTTP_OK) {
@@ -63,6 +61,7 @@ object TaicolApi {
                     for (i in 0 until dataArr.length()) {
                         val obj = dataArr.optJSONObject(i) ?: continue
                         val common = stripHtml(obj.optString("vernacularName")).trim()
+                            .replace("台灣", "臺灣")
                         val sciRaw = obj.optString("simplifiedScientificName")
                             .ifBlank { obj.optString("scientificName") }
                         val sci = stripHtml(sciRaw).trim()
@@ -80,10 +79,11 @@ object TaicolApi {
                                 className = obj.optString("class").trim(),
                                 order = obj.optString("order").trim(),
                                 family = obj.optString("family").trim(),
-                                endemism = obj.optString("endemism").trim(),
-                                nativeness = obj.optString("nativeness").trim(),
+                                endemism = obj.optString("endemism").trim().replace("台灣", "臺灣"),
+                                nativeness = obj.optString("nativeness").trim().replace("台灣", "臺灣"),
                                 protectedStatus = obj.optString("protectedStatusTW").trim(),
                                 isFromOnline = true,
+                                sourceDatabase = "TaiCOL",
                             )
                         )
                     }
@@ -102,11 +102,11 @@ object TaicolApi {
     }
 
     fun localSearch(query: String): List<TaicolSpecies> {
-        val q = query.trim()
+        val q = query.trim().replace("台灣", "臺灣")
         return EcoCatalog.commonSpecies
             .filter {
                 q.isEmpty() ||
-                    it.commonName.contains(q, ignoreCase = true) ||
+                    it.commonName.replace("台灣", "臺灣").contains(q, ignoreCase = true) ||
                     it.scientificName.contains(q, ignoreCase = true) ||
                     it.taxonGroup.contains(q, ignoreCase = true) ||
                     it.family.contains(q, ignoreCase = true)
@@ -121,6 +121,7 @@ object TaicolApi {
                     endemism = it.endemism,
                     protectedStatus = it.protectedStatus,
                     isFromOnline = false,
+                    sourceDatabase = "TaiCOL",
                 )
             }
     }
