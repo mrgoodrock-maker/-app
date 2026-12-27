@@ -54,29 +54,26 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Prepare debug keystore (CI runner only)
+      - name: Restore debug keystore from GitHub Secret
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f "debug.keystore.base64" ]; then
-            if tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore && [ -s "debug.keystore" ]; then
-              echo "Decoded debug.keystore from debug.keystore.base64"
-            else
-              rm -f debug.keystore
-              echo "Warning: debug.keystore.base64 could not be decoded; generating temporary keystore"
-            fi
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            echo "Decoded debug.keystore from DEBUG_KEYSTORE_BASE64 secret"
+          elif [ -f "debug.keystore.base64" ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Decoded debug.keystore from debug.keystore.base64 file"
           fi
-          if [ ! -f "debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            echo "Generated temporary debug.keystore on CI runner"
+          if [ ! -s "debug.keystore" ]; then
+            rm -f debug.keystore
+            echo "::error::Missing debug.keystore! Please add the contents of debug.keystore.base64 as a GitHub Repository Secret named DEBUG_KEYSTORE_BASE64 so updates keep the same signature and Google Sign-In works."
+            exit 1
           fi
-          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || {
+            echo "::error::Invalid debug.keystore decoded from DEBUG_KEYSTORE_BASE64 secret."
+            exit 1
+          }
 
       - name: Accept Android SDK licenses & install API 37 if available
         run: |
